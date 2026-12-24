@@ -9,7 +9,9 @@ Three checks, all against live resources:
      with an opaque error at runtime creation time, several modules later.
   2. Every deployed runtime reports networkMode VPC with those subnets. This is
      the check that would have caught the original defect, where the VPC was
-     built and every agent still ran on public networking.
+     built and every agent still ran on public networking. Runtimes and subnets
+     are taken from this deployment's CloudFormation outputs; the SSM copies
+     must match them.
   3. For a migration with private dependencies, a fixed allow-list Lambda in
      the same subnets and security group resolves each hostname and completes
      a hostname-verified TLS handshake on port 443.
@@ -25,6 +27,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -33,7 +36,7 @@ from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from utils import get_ssm_param, get_ssm_prefix
+from utils import get_ssm_param, get_ssm_prefix, get_workshop_config
 
 from infra_utils.platform_config import load_platform_config, resolve_region
 from infra_utils.runtime_network import SUPPORTED_ZONE_IDS, unsupported_zone_ids
@@ -46,6 +49,10 @@ DEPENDENCY_STATUSES = {
     "CONNECT_FAILED",
     "TLS_FAILED",
 }
+RUNTIME_ARN = re.compile(
+    r"arn:aws[a-z-]*:bedrock-agentcore:(?P<region>[a-z0-9-]+):\d{12}:"
+    r"runtime/(?P<id>[a-zA-Z][a-zA-Z0-9_]{0,99}-[a-zA-Z0-9]{10})"
+)
 
 
 def fail(message: str) -> None:
@@ -53,13 +60,49 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
+def stack_prefix() -> str:
+    config = get_workshop_config()
+    return f"{config['project']}-{config['env']}"
+
+
+def outputs_of(stack: dict) -> dict[str, str]:
+    return {
+        output["OutputKey"]: output.get("OutputValue", "")
+        for output in stack.get("Outputs", [])
+    }
+
+
+def split_ids(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def check_subnet_zones() -> list[str]:
-    """Private subnets must be in AgentCore-supported AZs. Returns subnet IDs."""
-    subnet_ids = [
-        s for s in get_ssm_param("networking/private-subnet-ids").split(",") if s
-    ]
+    """Private subnets must be in AgentCore-supported AZs. Returns subnet IDs.
+
+    The subnet ids come from the networking stack's CloudFormation output.
+    Parameter Store is writable by more principals than the stack, so its copy
+    must agree with the output rather than stand in for it.
+    """
+    stack_name = f"{stack_prefix()}-networking"
+    cfn = boto3.client("cloudformation", region_name=REGION)
+    try:
+        stacks = cfn.describe_stacks(StackName=stack_name)["Stacks"]
+    except ClientError:
+        fail(f"cannot read the {stack_name} stack — deploy the networking stack first")
+    if len(stacks) != 1 or stacks[0].get("StackName") != stack_name:
+        fail(f"cannot read the {stack_name} stack — deploy the networking stack first")
+    subnet_ids = split_ids(outputs_of(stacks[0]).get("PrivateSubnetIds", ""))
     if not subnet_ids:
-        fail("networking/private-subnet-ids is empty — redeploy the networking stack")
+        fail(
+            f"{stack_name} has no PrivateSubnetIds output — redeploy the networking stack"
+        )
+    recorded = split_ids(get_ssm_param("networking/private-subnet-ids"))
+    if set(recorded) != set(subnet_ids):
+        fail(
+            "networking/private-subnet-ids does not match the PrivateSubnetIds "
+            f"output of {stack_name} — the parameter was changed outside this "
+            "deployment; redeploy the networking stack"
+        )
 
     ec2 = boto3.client("ec2", region_name=REGION)
     subnets = ec2.describe_subnets(SubnetIds=subnet_ids)["Subnets"]
@@ -79,34 +122,91 @@ def check_subnet_zones() -> list[str]:
     return subnet_ids
 
 
-def deployed_runtime_arns() -> dict[str, str]:
-    """Runtime ARNs that actually exist, keyed by component.
+def runtime_id_from_arn(component: str, arn: str) -> str:
+    match = RUNTIME_ARN.fullmatch(arn)
+    if not match:
+        fail(f"{component}: RuntimeArn output is not an AgentCore runtime ARN")
+    if match["region"] != REGION:
+        fail(f"{component}: RuntimeArn output is in {match['region']}, not {REGION}")
+    return match["id"]
 
-    Enumerated with one get_parameters_by_path call rather than a lookup per
-    component: utils.get_ssm_param exits the process on a miss (correct for the
-    required parameters it was written for), and the A2A runtimes are optional.
+
+def deployed_runtimes() -> dict[str, tuple[str, str]]:
+    """(ARN, id) of every runtime this deployment created, keyed by component.
+
+    Read from the RuntimeArn/RuntimeId outputs of the
+    `<prefix>-runtime-<component>` stacks. The A2A runtimes are optional, so
+    the stacks are enumerated rather than looked up by a fixed list.
     """
-    ssm = boto3.client("ssm", region_name=REGION)
+    runtime_stack = f"{stack_prefix()}-runtime-"
+    cfn = boto3.client("cloudformation", region_name=REGION)
     found = {}
+    for page in cfn.get_paginator("describe_stacks").paginate():
+        for stack in page["Stacks"]:
+            name = stack.get("StackName", "")
+            if not name.startswith(runtime_stack):
+                continue
+            component = name.removeprefix(runtime_stack)
+            outputs = outputs_of(stack)
+            arn = outputs.get("RuntimeArn")
+            if not arn:
+                fail(f"{name} has no RuntimeArn output — redeploy the runtime stack")
+            runtime_id = runtime_id_from_arn(component, arn)
+            if outputs.get("RuntimeId", runtime_id) != runtime_id:
+                fail(f"{name}: RuntimeId output does not match its RuntimeArn output")
+            found[component] = (arn, runtime_id)
+    return found
+
+
+def recorded_runtime_parameters() -> dict[str, dict[str, str]]:
+    """Runtime arn/id parameters under the SSM prefix, keyed by component."""
+    ssm = boto3.client("ssm", region_name=REGION)
+    found: dict[str, dict[str, str]] = {}
     paginator = ssm.get_paginator("get_parameters_by_path")
     for page in paginator.paginate(Path=f"{get_ssm_prefix()}/runtimes", Recursive=True):
         for param in page["Parameters"]:
-            if param["Name"].endswith("/arn"):
-                component = param["Name"].split("/runtimes/")[1].rsplit("/", 1)[0]
-                found[component] = param["Value"]
+            component, _, kind = param["Name"].split("/runtimes/", 1)[1].rpartition("/")
+            if kind in ("arn", "id"):
+                found.setdefault(component, {})[kind] = param["Value"]
     return found
+
+
+def check_recorded_runtimes(runtimes: dict[str, tuple[str, str]]) -> None:
+    """The SSM runtime parameters other tools invoke through must name exactly
+    the runtimes this deployment created."""
+    recorded = recorded_runtime_parameters()
+    for component in sorted(set(recorded) - set(runtimes)):
+        fail(
+            f"runtimes/{component} in SSM has no runtime stack in this deployment "
+            "— the parameter was created outside this deployment"
+        )
+    for component, (arn, runtime_id) in sorted(runtimes.items()):
+        if recorded.get(component) != {"arn": arn, "id": runtime_id}:
+            fail(
+                f"{component}: runtimes/{component}/arn or /id in SSM is missing or "
+                "does not match the runtime stack's outputs — the parameter was "
+                "changed outside this deployment; redeploy the runtime stack"
+            )
 
 
 def check_runtime_placement(subnet_ids: list[str], expect_public: bool) -> None:
     """Every deployed runtime must report the network mode we claim."""
     control = boto3.client("bedrock-agentcore-control", region_name=REGION)
-    runtimes = deployed_runtime_arns()
-    checked = 0
-    for component, arn in sorted(runtimes.items()):
-        runtime = control.get_agent_runtime(agentRuntimeId=arn.rsplit("/", 1)[-1])
+    runtimes = deployed_runtimes()
+    if not runtimes:
+        fail("no runtime stacks found — deploy a runtime stack first")
+    check_recorded_runtimes(runtimes)
+    for component, (arn, runtime_id) in sorted(runtimes.items()):
+        runtime = control.get_agent_runtime(agentRuntimeId=runtime_id)
+        if (
+            runtime.get("agentRuntimeArn") != arn
+            or runtime.get("agentRuntimeId") != runtime_id
+        ):
+            fail(
+                f"{component}: GetAgentRuntime returned a different runtime than {arn}"
+            )
         network = runtime.get("networkConfiguration", {})
         mode = network.get("networkMode")
-        checked += 1
 
         if expect_public:
             if mode != "PUBLIC":
@@ -126,9 +226,6 @@ def check_runtime_placement(subnet_ids: list[str], expect_public: bool) -> None:
                 f"{component}: VPC mode but not in the expected subnets: {sorted(missing)}"
             )
         print(f"PASS: {component} is in the VPC ({len(placed)} subnets)")
-
-    if not checked:
-        fail("no runtimes found in SSM — deploy a runtime stack first")
 
 
 def configured_private_dependencies() -> list[str]:
