@@ -20,8 +20,21 @@ RUN apt-get update && \
     apt-get install -y nodejs && \
     rm -rf /var/lib/apt/lists/*
 
-# Install claude-code globally
-RUN npm install -g @anthropic-ai/claude-code@2.1.73
+RUN useradd -m -u 1000 bedrock_agentcore
+
+# Install claude-code only from the committed lockfile (every package pinned by
+# integrity hash), as a non-root user, with dependency lifecycle scripts disabled.
+# The install is then handed to root so the runtime user cannot modify it.
+WORKDIR /opt/claude-code
+COPY claude-sdk-multi-agent/claude-cli/package.json claude-sdk-multi-agent/claude-cli/package-lock.json ./
+RUN chown bedrock_agentcore:bedrock_agentcore /opt/claude-code
+USER bedrock_agentcore
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund --cache /tmp/claude-cli-npm-cache && \
+    rm -rf /tmp/claude-cli-npm-cache
+USER root
+RUN chown -R root:root /opt/claude-code && \
+    ln -s /opt/claude-code/node_modules/.bin/claude /usr/bin/claude
+WORKDIR /app
 
 # Copy and install agent-specific requirements
 COPY claude-sdk-multi-agent/requirements.txt requirements.txt
@@ -31,9 +44,8 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 # Copy shared utilities
 COPY shared/ shared/
 
-# Create non-root user and ensure claude config dir is writable
-RUN useradd -m -u 1000 bedrock_agentcore && \
-    mkdir -p /home/bedrock_agentcore/.claude && \
+# Ensure claude config dir is writable by the non-root user
+RUN mkdir -p /home/bedrock_agentcore/.claude && \
     chown -R bedrock_agentcore:bedrock_agentcore /home/bedrock_agentcore/.claude
 USER bedrock_agentcore
 
