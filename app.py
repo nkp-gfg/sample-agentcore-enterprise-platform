@@ -21,6 +21,8 @@ test stacks.
 
 import json
 import os
+import re
+import sys
 
 import aws_cdk as cdk
 
@@ -132,7 +134,23 @@ retain_legacy_m2m_client = (
 transition_m2m_consumers = (
     app.node.try_get_context("transition_m2m_consumers") == "true"
 )
-retired_m2m_client_id = app.node.try_get_context("retired_m2m_client_id") or ""
+# A retired M2M client stays on the inbound allow lists during a token drain.
+# Only deploy.sh sets this key: with the auth stack's own legacy client id, an
+# SSM checkpoint it has checked against that client (or found deleted from the
+# user pool), or a workload operator's FEDERATED_RETIRED_M2M_CLIENT_ID. The
+# older unchecked key is ignored so no other context source can widen the
+# authorizers, including an older deploy.sh that forwards SSM verbatim.
+retired_m2m_client_id = (
+    app.node.try_get_context("verified_retired_m2m_client_id") or ""
+)
+if app.node.try_get_context("retired_m2m_client_id"):
+    print(
+        "WARNING: ignoring unchecked 'retired_m2m_client_id' context; it is not "
+        "added to any JWT authorizer. Deploy through scripts/deploy.sh.",
+        file=sys.stderr,
+    )
+if retired_m2m_client_id and not re.fullmatch(r"[\w+-]{1,128}", retired_m2m_client_id):
+    raise ValueError("verified_retired_m2m_client_id is not a Cognito client id")
 
 
 # Security control feature flags (control-library / scope-split model).
