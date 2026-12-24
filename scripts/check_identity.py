@@ -62,9 +62,6 @@ def main() -> int:
         print("OK: brokered — Cognito issues tokens (nothing IdP-side to check)")
         return 0
 
-    issuer = get_ssm_param("auth/issuer-url", PROJECT, ENV)
-    audience = get_ssm_param("auth/app-client-id", PROJECT, ENV)
-    advertised = oidc_discovery(issuer)["issuer"]
     try:
         c = claims(get_m2m_token(PROJECT, ENV))
     except Exception as exc:  # noqa: BLE001 — report the IdP's own error text
@@ -78,6 +75,9 @@ def main() -> int:
         print(f"FAIL: could not mint an M2M token: {msg}{hint}")
         return 1
 
+    issuer = get_ssm_param("auth/issuer-url", PROJECT, ENV)
+    audience = get_ssm_param("auth/app-client-id", PROJECT, ENV)
+    advertised = oidc_discovery(issuer, os.environ.get("IDP_TENANT_ID", ""))["issuer"]
     ok = True
     if c.get("iss") != advertised:
         ok = False

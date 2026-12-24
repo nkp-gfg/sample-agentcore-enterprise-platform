@@ -211,6 +211,8 @@ def test_direct_token_uses_discovered_endpoint_and_app_default_scope(monkeypatch
     monkeypatch.setenv("PROJECT_NAME", "proj")
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("IDP_TENANT_ID", TENANT)
+    monkeypatch.setenv("IDP_CLIENT_SECRET_NAME", "agentcore/idp-client-secret")
     monkeypatch.setattr(utils.boto3, "client", lambda *a, **kw: FakeSsm())
     seen = {}
 
