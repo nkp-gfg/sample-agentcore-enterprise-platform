@@ -5,8 +5,8 @@ bedrock_agentcore — so the rules that decide whether a caller is who they clai
 to be can be unit-tested anywhere (see tests/test_jwt_claims.py).
 
 auth.py verifies the token's *signature* against the issuer's JWKS; this module
-checks that the verified token is one we should accept: right issuer, one of our
-clients, and an identity to act as.
+checks that the verified token is one we should accept: right issuer, an access
+token issued to and requested by one of our clients, and an identity to act as.
 """
 
 
@@ -53,6 +53,34 @@ def _client_id(claims: dict) -> str | None:
     return audience or claims.get("client_id")
 
 
+# Claims naming the application that *requested* the token, as opposed to the
+# audience it was issued for: Entra v2 access tokens carry azp, v1 carry appid,
+# Cognito access tokens carry client_id. In Entra direct mode the audience is
+# our app for any application granted our API, so the audience alone does not
+# say the caller is one of our clients.
+_CALLER_CLAIMS = ("azp", "appid", "client_id")
+
+
+def _is_entra(claims: dict) -> bool:
+    return "ver" in claims or "tid" in claims
+
+
+def _reject_entra_identity_token(claims: dict) -> None:
+    """Entra identity tokens share aud with our access tokens; refuse them.
+
+    An Entra access token always names its requesting application in azp (v2)
+    or appid (v1) and never carries a nonce; an identity token carries no
+    caller claim and usually a nonce. Cognito tokens have neither ver nor tid
+    and are left to the token_use-agnostic rule below.
+    """
+    if not _is_entra(claims):
+        return
+    if "nonce" in claims or not any(c in claims for c in ("azp", "appid")):
+        raise TokenRejected(
+            "Token is an Entra identity token, not an access token for this API"
+        )
+
+
 def validate_claims(
     claims: dict, expected_issuer: str, allowed_clients: tuple[str, ...] = ()
 ) -> str:
@@ -73,15 +101,26 @@ def validate_claims(
     if issuer != expected_issuer:
         raise TokenRejected(f"Token issuer {issuer!r} is not {expected_issuer!r}")
 
+    _reject_entra_identity_token(claims)
+
     if allowed_clients:
         client_id = _client_id(claims)
         if client_id not in allowed_clients:
             raise TokenRejected(
                 f"Token client {client_id!r} is not one of this deployment's clients"
             )
+        # Every caller claim the token carries must be ours, not just one.
+        for name in _CALLER_CLAIMS:
+            if name in claims and claims[name] not in allowed_clients:
+                raise TokenRejected(
+                    f"Token {name} {claims[name]!r} is not one of this "
+                    "deployment's clients"
+                )
 
     # token_use tells a Cognito access token from an ID token; both carry sub,
     # and either is fine for identifying the caller. Refresh tokens are not JWTs.
+    # Entra identity tokens are refused above: in direct mode their aud is our
+    # client id, so they would otherwise pass as an access token for this API.
     subject = claims.get("sub")
     if not subject:
         raise TokenRejected(

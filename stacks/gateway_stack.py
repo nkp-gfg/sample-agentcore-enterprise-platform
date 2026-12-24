@@ -33,6 +33,7 @@ class GatewayStack(cdk.Stack):
         cognito_issuer_url: str,
         cognito_allowed_clients: list[str],
         allowed_audience: list[str] | None = None,
+        required_azp: str = "",
         tool_configs: dict | None = None,
         enable_web_search: bool = False,
         enable_egress_filter: bool = False,
@@ -202,7 +203,10 @@ class GatewayStack(cdk.Stack):
             "authorizer_type": "CUSTOM_JWT",
             "protocol_type": "MCP",
             "authorizer_configuration": custom_jwt_authorizer(
-                cognito_issuer_url, cognito_allowed_clients, allowed_audience
+                cognito_issuer_url,
+                cognito_allowed_clients,
+                allowed_audience,
+                required_azp,
             ),
             "protocol_configuration": {
                 "mcp": {"supportedVersions": ["2025-03-26", "2025-06-18"]},

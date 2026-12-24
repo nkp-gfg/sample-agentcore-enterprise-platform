@@ -27,11 +27,15 @@ The last two rows are the asymmetry worth knowing: a missing issuer is a hard re
 missing client allowlist degrades quietly to "any client of the correct issuer." Set both.
 
 `token_use` is deliberately not checked, so both Cognito access tokens and ID tokens are
-accepted as identity.
+accepted as identity. Entra identity tokens are not (see below).
 
 The env var names say Cognito, the values need not: in `identity.mode: direct` `app.py`
 sets `COGNITO_ISSUER_URL` to your Entra tenant's v2 issuer and `COGNITO_ALLOWED_CLIENTS`
 to the app's client id, which Entra tokens carry in `aud` — the same code path pins them.
+Because any application granted that API gets a token with the same `aud`, every caller
+claim a token carries (`azp`, `appid`, `client_id`) must also be in the allowlist, and
+Entra identity tokens (a `ver`/`tid` token with a `nonce` or with neither `azp` nor
+`appid`) are rejected. Cognito tokens carry none of `ver`, `tid`, `azp` or `appid`.
 The JWKS location is taken from the issuer's OIDC discovery document (`jwks_uri`), because
 Cognito and Entra publish their keys at different paths.
 
@@ -85,7 +89,8 @@ only `aud` would reject machine callers, including `scripts/invoke.py`. `jwt_cla
 `aud` when present (taking the first element of a list) and falls back to `client_id`; this is
 why `auth.py` passes `verify_aud: False` and validates the audience itself. `app.py` includes
 the M2M client id in `COGNITO_ALLOWED_CLIENTS` so those callers pass the allowlist. Entra
-tokens (direct mode) carry `aud` for both humans and machines — the same rule accepts them.
+tokens (direct mode) carry `aud` for both humans and machines — the same rule accepts them,
+provided `azp` (or v1 `appid`) is also the app's client id.
 
 ## What the verified identity is used for
 

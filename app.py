@@ -477,9 +477,12 @@ if not is_fed_workload:
 # or the platform account's (via the federation block) in a workload account.
 # Cognito tokens are pinned by `client_id`; an IdP issuing directly (Entra)
 # emits `aud`/`azp` and no client_id, so direct mode pins the audience instead
-# (infra_utils/jwt_authorizer.py). The M2M token then needs an explicit scope
-# — the app's own `.default` — which agents read from GATEWAY_TOKEN_SCOPES.
+# (infra_utils/jwt_authorizer.py), plus `azp`: any app granted the API, and the
+# app's own identity token, carry the same `aud`. The M2M token then needs an
+# explicit scope — the app's own `.default` — which agents read from
+# GATEWAY_TOKEN_SCOPES.
 allowed_audience: list[str] = []
+required_azp = ""
 gateway_token_scopes = ""
 if is_fed_workload:
     issuer_url = fed.issuer_url
@@ -490,6 +493,7 @@ if is_fed_workload:
     allowed_clients = [fed.m2m_client_id]
     if idp_mode == "direct":
         allowed_clients, allowed_audience = [], [fed.m2m_client_id]
+        required_azp = fed.m2m_client_id
         gateway_token_scopes = f"{fed.m2m_client_id}/.default"
     elif retired_m2m_client_id:
         allowed_clients.append(retired_m2m_client_id)
@@ -516,6 +520,7 @@ else:
     )
     if auth_stack.is_direct:
         allowed_clients, allowed_audience = [], [auth_stack.app_client_id]
+        required_azp = auth_stack.app_client_id
         gateway_token_scopes = f"{auth_stack.app_client_id}/.default"
     else:
         allowed_clients = [auth_stack.app_client_id, auth_stack.m2m_client_id]
@@ -595,6 +600,7 @@ if not is_fed_workload:
         cognito_issuer_url=issuer_url,
         cognito_allowed_clients=allowed_clients,
         allowed_audience=allowed_audience,
+        required_azp=required_azp,
         enable_web_search=enable_web_search,
         tool_configs={
             "sample-tool": {
@@ -680,6 +686,7 @@ if not is_fed_platform:
         cognito_issuer_url=issuer_url,
         cognito_allowed_clients=allowed_clients,
         allowed_audience=allowed_audience,
+        required_azp=required_azp,
         require_guardrails=require_guardrails,
         retain_data=production_mode,
         extra_env_vars={
@@ -734,6 +741,7 @@ if enable_a2a and not is_fed_platform:
         cognito_issuer_url=issuer_url,
         cognito_allowed_clients=allowed_clients,
         allowed_audience=allowed_audience,
+        required_azp=required_azp,
         require_guardrails=require_guardrails,
         retain_data=production_mode,
         extra_env_vars=model_env,
@@ -761,6 +769,7 @@ if enable_a2a and not is_fed_platform:
         cognito_issuer_url=issuer_url,
         cognito_allowed_clients=allowed_clients,
         allowed_audience=allowed_audience,
+        required_azp=required_azp,
         require_guardrails=require_guardrails,
         retain_data=production_mode,
         extra_env_vars={
