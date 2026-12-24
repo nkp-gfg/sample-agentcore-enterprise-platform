@@ -47,11 +47,25 @@ class GatewayStack(cdk.Stack):
         prefix = f"{project_name}-{environment}"
         gw_name = f"{project_name}-{environment}-gateway"
 
-        # Gateway IAM role
+        # Gateway IAM role. The trust is pinned to this account and to this
+        # gateway's ARN. A GetAtt of the gateway here would be a CloudFormation
+        # cycle (the gateway needs the role ARN), so match the gateway ID
+        # format instead: lowercased name, "-", then exactly 10 characters. The
+        # ten "?" keep a gateway whose name merely starts with gw_name out.
+        own_gateway_source_arn = (
+            f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:"
+            f"gateway/{gw_name.lower()}-??????????"
+        )
         gw_role = iam.Role(
             self,
             "GatewayRole",
-            assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+            assumed_by=iam.ServicePrincipal(
+                "bedrock-agentcore.amazonaws.com",
+                conditions={
+                    "StringEquals": {"aws:SourceAccount": self.account},
+                    "ArnLike": {"aws:SourceArn": own_gateway_source_arn},
+                },
+            ),
             role_name=f"{prefix}-gateway-role",
         )
         gw_role.add_to_policy(
@@ -64,17 +78,9 @@ class GatewayStack(cdk.Stack):
         )
         if enable_web_search:
             # The Web Search built-in connector authorizes per request against a
-            # service-owned tool ARN (account id is literally "aws"). Both actions
-            # are documented requirements for the gateway service role.
-            gw_role.add_to_policy(
-                iam.PolicyStatement(
-                    sid="InvokeGateway",
-                    actions=["bedrock-agentcore:InvokeGateway"],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:gateway/*"
-                    ],
-                )
-            )
+            # service-owned tool ARN (account id is literally "aws"). InvokeGateway
+            # is also required, and is granted on this gateway only once its ARN
+            # exists (see below).
             gw_role.add_to_policy(
                 iam.PolicyStatement(
                     sid="InvokeWebSearch",
@@ -291,6 +297,21 @@ class GatewayStack(cdk.Stack):
         # never leave AWS. Region-gated in app.py (us-east-1 / eu-west-1 /
         # ap-northeast-1 at launch).
         if enable_web_search:
+            # Separate policy: it references the gateway ARN, and folding it into
+            # the role's default policy would delay the KMS/Lambda grants there
+            # until after the gateway is created.
+            invoke_own_gateway = iam.Policy(
+                self,
+                "GatewayInvokeSelfPolicy",
+                roles=[gw_role],
+                statements=[
+                    iam.PolicyStatement(
+                        sid="InvokeGateway",
+                        actions=["bedrock-agentcore:InvokeGateway"],
+                        resources=[self._gateway.attr_gateway_arn],
+                    )
+                ],
+            )
             web_search = agentcore.CfnGatewayTarget(
                 self,
                 "Target-web-search",
@@ -312,6 +333,7 @@ class GatewayStack(cdk.Stack):
                     "Configurations": [{"Name": "WebSearch", "ParameterValues": {}}],
                 },
             )
+            web_search.node.add_dependency(invoke_own_gateway)
 
         # SSM
         ssm.StringParameter(
