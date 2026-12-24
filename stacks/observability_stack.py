@@ -40,6 +40,11 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra_utils.agentcore_audit import (
+    SENSITIVE_AGENTCORE_EVENT_NAMES,
+    SENSITIVE_CALLS_METRIC_NAME,
+    audit_metric_namespace,
+)
 from infra_utils.transaction_search import (
     TRACE_DESTINATION,
     transaction_search_caller_statements,
@@ -58,6 +63,7 @@ class ObservabilityStack(cdk.Stack):
         monitored_resources: dict[str, str] | None = None,
         orchestrator_runtime_generation: int = 1,
         enable_traceability: bool = False,
+        enable_trail_alerts: bool = False,
         enable_transaction_search: bool = True,
         enable_alarms: bool = False,
         alarm_email: str = "",
@@ -577,22 +583,35 @@ class ObservabilityStack(cdk.Stack):
                 event_pattern=events.EventPattern(
                     source=["aws.bedrock-agentcore"],
                     detail_type=["AWS API Call via CloudTrail"],
-                    detail={
-                        "eventName": [
-                            "CreateGateway",
-                            "UpdateGateway",
-                            "DeleteGateway",
-                            "DeleteMemory",
-                            "PutResourcePolicy",
-                            "DeleteResourcePolicy",
-                            "CreatePolicy",
-                            "DeletePolicy",
-                            "UpdatePolicyEngine",
-                        ],
-                    },
+                    detail={"eventName": list(SENSITIVE_AGENTCORE_EVENT_NAMES)},
                 ),
             )
             rule.add_target(targets.SnsTopic(self.alerts_topic))
+            # The rule above only matches calls made in this region. The
+            # security stack's multi-region trail counts the same calls from
+            # every region into this metric.
+            if enable_trail_alerts:
+                cloudwatch.Alarm(
+                    self,
+                    "SensitiveAgentCoreCallsAnyRegion",
+                    alarm_name=f"{prefix}-agentcore-sensitive-calls-any-region",
+                    alarm_description=(
+                        "Sensitive AgentCore config-change API call recorded by "
+                        "the multi-region audit trail (any region)."
+                    ),
+                    metric=cloudwatch.Metric(
+                        namespace=audit_metric_namespace(prefix),
+                        metric_name=SENSITIVE_CALLS_METRIC_NAME,
+                        statistic="Sum",
+                        period=cdk.Duration.minutes(5),
+                    ),
+                    threshold=1,
+                    evaluation_periods=1,
+                    comparison_operator=(
+                        cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD
+                    ),
+                    treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+                ).add_alarm_action(cw_actions.SnsAction(self.alerts_topic))
             cdk.CfnOutput(
                 self, "SecurityAlertsTopicArn", value=self.alerts_topic.topic_arn
             )
