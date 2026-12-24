@@ -16,8 +16,8 @@ Design with `identity.mode`:
   ([Enterprise IdP federation](../ENTERPRISE_IDP.md)).
 - **`direct`** — your Entra ID tenant is the issuer. No user pool is created;
   the stack only publishes the issuer facts to the same `/auth/*` interface,
-  and the authorizers pin the token **audience** (your app's client id)
-  instead of Cognito client ids
+  and the authorizers pin the token **audience** and requesting client
+  (`azp`), both your app's client id, instead of Cognito client ids
   ([Direct mode](../ENTERPRISE_IDP.md#direct-mode-entra-id-issues-the-tokens)).
 
 ## When it deploys
@@ -151,13 +151,14 @@ workload accounts in either mode ([Multi-account federation](../MULTI_ACCOUNT.md
   symbol requirement. Treat it as a workshop default, not an enterprise
   password standard.
 - The runtime and gateway authorizers validate signature, issuer, and
-  **client id (brokered) or audience (direct) — not scopes**. A user token
-  without `agentcore/invoke` is accepted; enforce scopes in the agent if you
-  need them ([details](../IDENTITY.md)).
-- **Direct mode widens who can mint a platform token**: anyone who can obtain
-  a token from your tenant for that app's audience. Entra's own controls
-  (app role assignment required, conditional access) are the gate — the
-  platform does not add one.
+  **client id (brokered) or audience plus `azp` (direct) — not scopes**. A
+  user token without `agentcore/invoke` is accepted; enforce scopes in the
+  agent if you need them ([details](../IDENTITY.md)).
+- **Direct mode accepts only access tokens requested by the app itself**
+  (`azp`/`appid` = your app's client id). Another application granted the API,
+  and the app's own identity tokens, are rejected even though their `aud`
+  matches. Who may sign in through the app is still Entra's call (app role
+  assignment required, conditional access).
 - Anyone with `cognito-idp:DescribeIdentityProvider` can read the federated
   IdP's client secret from `ProviderDetails` — AWS behaviour, not something
   this stack can hide. Treat that permission as sensitive.

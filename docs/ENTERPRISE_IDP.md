@@ -55,7 +55,7 @@ What changes, and what does not:
 |---|---|---|
 | Token issuer | Cognito | `https://login.microsoftonline.com/<tenant>/v2.0` |
 | Cognito user pool | deployed; Entra federated into it | **not deployed** — the `auth` stack only publishes the issuer facts |
-| Authorizers pin | `client_id` claim (Cognito clients) | `aud` claim = your app's client id |
+| Authorizers pin | `client_id` claim (Cognito clients) | `aud` and `azp` claims = your app's client id |
 | Machine tokens | Cognito M2M client (`agentcore/invoke`) | the same app registration, `client_credentials`, scope `<client_id>/.default` |
 | Client secret | Entra federation only | Entra federation **and** the M2M credential (same secret, read from Secrets Manager) |
 | Redirect URI on the Entra app | Cognito's `/oauth2/idpresponse` | none for the platform; your own client's |
@@ -87,11 +87,13 @@ fails with the specific fix if either prerequisite is missing.
 
 ### Humans in direct mode
 
-Register *your application's* redirect URI on the same app registration (or
-a second app in the tenant) and run the authorization-code flow against
-Entra, requesting scope `<client_id>/.default` (or an exposed API scope of
-that app) so the token's `aud` is the platform's audience. The Gateway and the
-Runtime accept it directly; there is no hosted UI to go through.
+Register *your application's* redirect URI on the same app registration and
+run the authorization-code flow against Entra with that client id, requesting
+scope `<client_id>/.default` (or an exposed API scope of that app) so the
+token's `aud` is the platform's audience and its `azp` is the platform's
+client. The Gateway and the Runtime accept that access token directly; there
+is no hosted UI to go through. Tokens requested by a second app in the tenant
+(`azp` = that app) and identity tokens are rejected.
 
 ### Machines in direct mode
 

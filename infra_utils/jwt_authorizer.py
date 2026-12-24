@@ -8,9 +8,12 @@ AgentCore matches `allowedClients` against the token's `client_id` claim and
 `allowedAudience` against `aud` (developer guide, inbound-jwt-authorizer).
 Cognito M2M tokens carry `client_id`; Entra tokens carry `aud`/`azp` and no
 `client_id` at all, so a direct-mode deployment must pin the audience or the
-authorizer would trust every token from the tenant. Both lists have a minimum
-length of 1 in the CloudFormation schema, so an empty one is omitted rather
-than sent.
+authorizer would trust every token from the tenant. The audience alone is not
+enough there: any application granted the API gets a token with that `aud`,
+and so does the app's own identity token. `required_azp` adds a custom claim
+rule so only tokens *requested by* that client (Entra access tokens name it in
+`azp`; identity tokens carry no `azp`) pass. Both lists have a minimum length
+of 1 in the CloudFormation schema, so an empty one is omitted rather than sent.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ def custom_jwt_authorizer(
     issuer_url: str,
     allowed_clients: list[str] | None = None,
     allowed_audience: list[str] | None = None,
+    required_azp: str = "",
 ) -> dict:
     if not (allowed_clients or allowed_audience):
         raise ValueError(
@@ -33,4 +37,15 @@ def custom_jwt_authorizer(
         cfg["allowedClients"] = list(allowed_clients)
     if allowed_audience:
         cfg["allowedAudience"] = list(allowed_audience)
+    if required_azp:
+        cfg["customClaims"] = [
+            {
+                "inboundTokenClaimName": "azp",
+                "inboundTokenClaimValueType": "STRING",
+                "authorizingClaimMatchValue": {
+                    "claimMatchOperator": "EQUALS",
+                    "claimMatchValue": {"matchValueString": required_azp},
+                },
+            }
+        ]
     return {"customJwtAuthorizer": cfg}

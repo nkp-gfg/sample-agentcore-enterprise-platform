@@ -71,6 +71,7 @@ class RuntimeStack(cdk.Stack):
         cognito_issuer_url: str = "",
         cognito_allowed_clients: list[str] | None = None,
         allowed_audience: list[str] | None = None,
+        required_azp: str = "",
         runtime_generation: int = 1,
         network_mode: str = "PUBLIC",
         subnet_ids: list[str] | None = None,
@@ -469,7 +470,10 @@ class RuntimeStack(cdk.Stack):
         # runtime-header-allowlist.
         if needs_jwt_authorizer(protocol) and cognito_issuer_url:
             runtime_props["authorizer_configuration"] = custom_jwt_authorizer(
-                cognito_issuer_url, cognito_allowed_clients, allowed_audience
+                cognito_issuer_url,
+                cognito_allowed_clients,
+                allowed_audience,
+                required_azp,
             )
             runtime_props["request_header_configuration"] = {
                 "requestHeaderAllowlist": ["Authorization"],
