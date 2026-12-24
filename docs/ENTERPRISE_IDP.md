@@ -99,7 +99,12 @@ Runtime accept it directly; there is no hosted UI to go through.
 `client_credentials` against Entra's token endpoint (taken from the discovery
 document — it is not derivable from the issuer by concatenation), using the
 client secret from Secrets Manager under `auth/m2m-client-secret-name` and the
-scope in `auth/m2m-scope`. Agents do the same through the AgentCore Identity
+scope in `auth/m2m-scope`. Before it reads the secret it requires the issuer
+and the discovered token endpoint to be on `login.microsoftonline.com` (and
+the issuer tenant to be `IDP_TENANT_ID` / `identity.tenant_id` when known),
+and the secret name to equal `IDP_CLIENT_SECRET_NAME` /
+`identity.client_secret_name` (default `<project>-<env>-idp-client-secret`,
+the name `deploy.sh` creates). Agents do the same through the AgentCore Identity
 credential provider; `GATEWAY_TOKEN_SCOPES` on the runtime carries the scope.
 
 ### Not in direct mode yet
