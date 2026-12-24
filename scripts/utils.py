@@ -71,9 +71,9 @@ def created_runtime_arn(
     region = region or resolve_region()
     stack_name = f"{project}-{env}-runtime-{component}"
     try:
-        stacks = boto3.client(
-            "cloudformation", region_name=region
-        ).describe_stacks(StackName=stack_name)["Stacks"]
+        stacks = boto3.client("cloudformation", region_name=region).describe_stacks(
+            StackName=stack_name
+        )["Stacks"]
     except ClientError as exc:
         raise RuntimeArnMismatchError(
             f"could not read runtime stack {stack_name}: {exc}"
