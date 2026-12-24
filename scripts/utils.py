@@ -216,17 +216,46 @@ def _compute_secret_hash(username: str, client_id: str, client_secret: str) -> s
     return base64.b64encode(dig).decode()
 
 
+def resolve_pool_app_client(cognito, user_pool_id: str, client_id: str) -> dict:
+    """Return the app client description only if it belongs to user_pool_id.
+
+    InitiateAuth takes no UserPoolId: the client id alone selects the pool, so a
+    client from another pool (e.g. one with a user-migration trigger) would
+    receive the password. Callers must sign in with the returned ClientId.
+    """
+    try:
+        client = cognito.describe_user_pool_client(
+            UserPoolId=user_pool_id, ClientId=client_id
+        )["UserPoolClient"]
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "Unknown")
+        raise RuntimeError(
+            f"app client {client_id!r} could not be resolved in user pool "
+            f"{user_pool_id!r} ({code}); refusing to send credentials"
+        ) from exc
+    if client.get("ClientId") != client_id or client.get("UserPoolId") != user_pool_id:
+        raise RuntimeError(
+            f"app client {client_id!r} does not belong to user pool "
+            f"{user_pool_id!r}; refusing to send credentials"
+        )
+    return client
+
+
 def authenticate_cognito(
     user_pool_id: str, client_id: str, username: str, password: str
 ) -> tuple[str, str, str]:
     """
     Authenticate with Cognito and return (access_token, id_token, user_id).
-    Handles app clients with or without a client secret.
+    Handles app clients with or without a client secret. The app client must
+    belong to user_pool_id; otherwise no credentials are sent.
     """
     print("\nAuthenticating...")
     cognito = boto3.client("cognito-idp", region_name=resolve_region())
 
     try:
+        app_client = resolve_pool_app_client(cognito, user_pool_id, client_id)
+        bound_client_id = app_client["ClientId"]
+
         try:
             cognito.admin_get_user(UserPoolId=user_pool_id, Username=username)
         except cognito.exceptions.UserNotFoundException:
@@ -235,22 +264,15 @@ def authenticate_cognito(
 
         auth_params = {"USERNAME": username, "PASSWORD": password}
 
-        # If the app client has a secret, compute SECRET_HASH
-        try:
-            client_desc = cognito.describe_user_pool_client(
-                UserPoolId=user_pool_id, ClientId=client_id
-            )["UserPoolClient"]
-            client_secret = client_desc.get("ClientSecret")
-            if client_secret:
-                auth_params["SECRET_HASH"] = _compute_secret_hash(
-                    username, client_id, client_secret
-                )
-        except Exception:  # noqa: BLE001, S110 — fall back to auth without SECRET_HASH
-            pass  # If we can't describe the client, try without SECRET_HASH
+        client_secret = app_client.get("ClientSecret")
+        if client_secret:
+            auth_params["SECRET_HASH"] = _compute_secret_hash(
+                username, bound_client_id, client_secret
+            )
 
         response = cognito.initiate_auth(
             AuthFlow="USER_PASSWORD_AUTH",
-            ClientId=client_id,
+            ClientId=bound_client_id,
             AuthParameters=auth_params,
         )
 
