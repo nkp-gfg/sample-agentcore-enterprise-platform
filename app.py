@@ -420,6 +420,8 @@ if enable_security:
         environment=env_name,
         enable_kms=True,
         enable_cloudtrail=True,
+        enable_sensitive_call_metric=enable_traceability,
+        log_retention_days=log_retention_days,
         retain_data=production_mode,
         env=cdk_env,
     )
@@ -815,6 +817,7 @@ obs_stack = ObservabilityStack(
     monitored_resources=monitored_resources,
     orchestrator_runtime_generation=orchestrator_runtime_generation,
     enable_traceability=enable_traceability,
+    enable_trail_alerts=security_stack is not None,
     enable_transaction_search=enable_transaction_search,
     enable_alarms=enable_alarms,
     alarm_email=alarm_email,

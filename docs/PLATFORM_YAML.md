@@ -88,13 +88,13 @@ Who issues the tokens the platform trusts.
 | Key | Type | Default | Env override | Description |
 |---|---|---|---|---|
 | `security.networking` ✦ | bool | `False` | `ENABLE_NETWORKING` | VPC mode: runtimes in private subnets behind a NAT gateway and VPC endpoints. Adds the `networking` stack; required by migration private dependencies. |
-| `security.cloudtrail_alerting` ✦ | bool | `False` | `ENABLE_SECURITY` | The `security` stack: a CloudTrail trail plus alerting. Needed for `traceability` to fire at all. |
+| `security.cloudtrail_alerting` ✦ | bool | `False` | `ENABLE_SECURITY` | The `security` stack: a multi-region CloudTrail trail with log-file validation, plus alerting. Needed for `traceability` to fire at all. |
 | `security.resource_policies` | bool | `False` | `ENABLE_RESOURCE_POLICIES` | In-account-only resource policy on the Memory store, with an org deny guard. Needs `org_id`. |
 | `security.egress_filter` | bool | `False` | `ENABLE_EGRESS_FILTER` | Bedrock Guardrail plus an interceptor Lambda on the gateway; masks PII in tool traffic rather than blocking it (docs/SECURITY_CONTROLS.md). |
 | `security.require_guardrails` | bool | `False` | `REQUIRE_GUARDRAILS` | IAM-denies Bedrock inference without a Guardrail on the runtime roles, creates a baseline guardrail per runtime and injects it into the agents. Incompatible with the `claude-sdk-*` patterns, which cannot attach one. |
 | `security.cedar.enabled` | bool | `False` | `ENABLE_CEDAR` | Cedar policy engine on the gateway (tool-level authorization). |
 | `security.cedar.mode` | one of: `LOG_ONLY`, `ENFORCE` | `'LOG_ONLY'` | `CEDAR_MODE` | `LOG_ONLY` records decisions without enforcing; flip to `ENFORCE` only after reading the logs on live traffic. |
-| `security.traceability` | bool | `False` | `ENABLE_TRACEABILITY` | SNS + EventBridge alerts on sensitive API calls. Requires `cloudtrail_alerting`, the rule only matches CloudTrail management events. |
+| `security.traceability` | bool | `False` | `ENABLE_TRACEABILITY` | SNS alerts on sensitive API calls: an EventBridge rule for the deployment region plus a CloudWatch alarm on the trail's log group for every region. Requires `cloudtrail_alerting`, both only match CloudTrail management events. |
 | `security.org_id` | str | `""` | `ORG_ID` | AWS Organizations id (`o-…`) the VPC endpoint and Memory policies are scoped to. Empty is fine (deploy.sh prompts); a placeholder is rejected. |
 
 ## `observability:`

@@ -71,13 +71,13 @@ DESCRIPTIONS: dict[str, str] = {
     "gateway.tools": "Lambda tool names the gateway exposes. Schema-validated today; the deployed list still comes from `tool_configs` in `app.py` (docs/modules/gateway.md).",
     # security
     "security.networking": "VPC mode: runtimes in private subnets behind a NAT gateway and VPC endpoints. Adds the `networking` stack; required by migration private dependencies.",
-    "security.cloudtrail_alerting": "The `security` stack: a CloudTrail trail plus alerting. Needed for `traceability` to fire at all.",
+    "security.cloudtrail_alerting": "The `security` stack: a multi-region CloudTrail trail with log-file validation, plus alerting. Needed for `traceability` to fire at all.",
     "security.resource_policies": "In-account-only resource policy on the Memory store, with an org deny guard. Needs `org_id`.",
     "security.egress_filter": "Bedrock Guardrail plus an interceptor Lambda on the gateway; masks PII in tool traffic rather than blocking it (docs/SECURITY_CONTROLS.md).",
     "security.require_guardrails": "IAM-denies Bedrock inference without a Guardrail on the runtime roles, creates a baseline guardrail per runtime and injects it into the agents. Incompatible with the `claude-sdk-*` patterns, which cannot attach one.",
     "security.cedar.enabled": "Cedar policy engine on the gateway (tool-level authorization).",
     "security.cedar.mode": "`LOG_ONLY` records decisions without enforcing; flip to `ENFORCE` only after reading the logs on live traffic.",
-    "security.traceability": "SNS + EventBridge alerts on sensitive API calls. Requires `cloudtrail_alerting`, the rule only matches CloudTrail management events.",
+    "security.traceability": "SNS alerts on sensitive API calls: an EventBridge rule for the deployment region plus a CloudWatch alarm on the trail's log group for every region. Requires `cloudtrail_alerting`, both only match CloudTrail management events.",
     "security.org_id": "AWS Organizations id (`o-…`) the VPC endpoint and Memory policies are scoped to. Empty is fine (deploy.sh prompts); a placeholder is rejected.",
     # observability
     "observability.transaction_search": "Configure CloudWatch Transaction Search so runtime traces are searchable. Account-scoped, not per stack.",
