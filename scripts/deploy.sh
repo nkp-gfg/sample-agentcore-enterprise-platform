@@ -738,7 +738,8 @@ setup_venv() {
 CONTEXT_ARGS=()
 # During a credential-rotation drain, normal deploys must continue accepting
 # already-issued legacy JWTs without recreating the deleted client. The
-# rotation function populates this with a non-secret retired client ID.
+# rotation function populates this with a non-secret retired client ID only
+# after checking it is the machine client the rotation retired.
 M2M_ROTATION_CONTEXT_ARGS=()
 M2M_DEPLOYMENT_LOCK_VALUE=""
 M2M_DEPLOYMENT_LOCK_PARAMETER=""
@@ -762,7 +763,7 @@ build_context_args() {
     [ -n "${IDP_CLIENT_SECRET_NAME:-}" ] && CONTEXT_ARGS+=(-c "idp_client_secret_name=${IDP_CLIENT_SECRET_NAME}")
     [ -n "${IDP_ISSUER_URL:-}" ]         && CONTEXT_ARGS+=(-c "idp_issuer_url=${IDP_ISSUER_URL}")
     [ -n "${FEDERATED_RETIRED_M2M_CLIENT_ID:-}" ] \
-        && CONTEXT_ARGS+=(-c "retired_m2m_client_id=${FEDERATED_RETIRED_M2M_CLIENT_ID}")
+        && CONTEXT_ARGS+=(-c "verified_retired_m2m_client_id=${FEDERATED_RETIRED_M2M_CLIENT_ID}")
 
     # 3LO provider config — same rule: secret NAMES only (upsert_3lo_secrets).
     [ -n "${GOOGLE_CLIENT_ID:-}" ]          && CONTEXT_ARGS+=(-c "google_client_id=${GOOGLE_CLIENT_ID}")
@@ -1226,11 +1227,62 @@ rotate_legacy_m2m_client() {
     [ -z "$retired_client_id" ] || has_checkpoint=1
 
     [ -n "$legacy_client_id" ] || [ -n "$retired_client_id" ] || return 0
+
+    # The checkpoint is an SSM string that more principals can write than can
+    # deploy, and its value lands on every inbound JWT allow-list. Accept it
+    # only as the machine client this rotation retired: while that client
+    # still exists it must equal the auth stack's own legacy output, and once
+    # deleted it must be absent from this deployment's user pool (read from
+    # CloudFormation, not SSM) so it can mint no new tokens. The checked value
+    # is the one deployed; the parameter is not read again below.
+    if [ "$has_checkpoint" = "1" ]; then
+        if ! [[ "$retired_client_id" =~ ^[A-Za-z0-9_+-]{1,128}$ ]]; then
+            log_error "The M2M rotation checkpoint is not a Cognito client id: $retired_id_parameter"
+            log_error "Review and delete that parameter before deploying again."
+            exit 1
+        fi
+        if [ -n "$legacy_client_id" ]; then
+            if [ "$retired_client_id" != "$legacy_client_id" ]; then
+                log_error "The M2M rotation checkpoint does not name the previous machine client."
+                log_error "Review and delete $retired_id_parameter before deploying again."
+                exit 1
+            fi
+        else
+            local user_pool_id client_lookup
+            user_pool_id=$(aws cloudformation describe-stacks \
+                --stack-name "${PREFIX}-auth" \
+                --region "$AWS_REGION" \
+                --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue | [0]" \
+                --output text 2>/dev/null) || user_pool_id=""
+            if ! [[ "$user_pool_id" =~ ^[a-z0-9-]+_[A-Za-z0-9]+$ ]]; then
+                log_error "Could not read the auth stack's user pool to check the M2M rotation checkpoint."
+                exit 1
+            fi
+            if client_lookup=$(aws cognito-idp describe-user-pool-client \
+                --user-pool-id "$user_pool_id" \
+                --client-id "$retired_client_id" \
+                --region "$AWS_REGION" \
+                --query "UserPoolClient.ClientId" \
+                --output text 2>&1); then
+                log_error "The M2M rotation checkpoint names a client that still exists in the user pool."
+                log_error "Only a deleted machine client can be drained. Review and delete:"
+                log_error "  $retired_id_parameter"
+                exit 1
+            fi
+            case "$client_lookup" in
+                *ResourceNotFoundException*) ;;
+                *)
+                    log_error "Could not confirm the retired M2M client was deleted."
+                    exit 1
+                    ;;
+            esac
+        fi
+    fi
     [ -n "$retired_client_id" ] || retired_client_id="$legacy_client_id"
 
     authorizer_consumers=$(JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 \
         npx cdk ls "${CONTEXT_ARGS[@]}" \
-        -c "retired_m2m_client_id=${retired_client_id}" 2>/dev/null \
+        -c "verified_retired_m2m_client_id=${retired_client_id}" 2>/dev/null \
         | grep -E -- '-(gateway|runtime-(orchestrator|code-agent|research-agent))$' \
         | tr '\n' ' ')
     [ -n "$authorizer_consumers" ] || {
@@ -1246,7 +1298,7 @@ rotate_legacy_m2m_client() {
         JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 \
             npx cdk deploy $authorizer_consumers --exclusively \
             --require-approval never "${CONTEXT_ARGS[@]}" \
-            -c "retired_m2m_client_id=${retired_client_id}" 2>&1 || {
+            -c "verified_retired_m2m_client_id=${retired_client_id}" 2>&1 || {
             log_error "Could not prepare platform authorizers for federated rotation."
             exit 1
         }
@@ -1268,7 +1320,7 @@ rotate_legacy_m2m_client() {
             JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 \
                 npx cdk deploy $authorizer_consumers --exclusively \
                 --require-approval never "${CONTEXT_ARGS[@]}" \
-                -c "retired_m2m_client_id=${retired_client_id}" 2>&1 || {
+                -c "verified_retired_m2m_client_id=${retired_client_id}" 2>&1 || {
                 log_error "Could not restore the M2M token drain allow-list."
                 exit 1
             }
@@ -1298,7 +1350,7 @@ rotate_legacy_m2m_client() {
         if [ "$now" -lt "$not_before" ]; then
             remaining=$((not_before - now))
             M2M_ROTATION_CONTEXT_ARGS=(
-                -c "retired_m2m_client_id=${retired_client_id}"
+                -c "verified_retired_m2m_client_id=${retired_client_id}"
             )
             log_info "Legacy M2M client is disabled; issued tokens are draining."
             log_info "Cleanup resumes on the first deploy after ${remaining} seconds."
@@ -1334,7 +1386,7 @@ rotate_legacy_m2m_client() {
     JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 \
         npx cdk deploy $authorizer_consumers --exclusively --require-approval never \
         "${CONTEXT_ARGS[@]}" \
-        -c "retired_m2m_client_id=${retired_client_id}" 2>&1 || {
+        -c "verified_retired_m2m_client_id=${retired_client_id}" 2>&1 || {
         log_error "Could not expand the M2M client allow-lists."
         exit 1
     }
@@ -1384,7 +1436,7 @@ rotate_legacy_m2m_client() {
         log_error "Client deleted, but the M2M token-drain deadline was not stored."
         exit 1
     }
-    M2M_ROTATION_CONTEXT_ARGS=(-c "retired_m2m_client_id=${retired_client_id}")
+    M2M_ROTATION_CONTEXT_ARGS=(-c "verified_retired_m2m_client_id=${retired_client_id}")
     log_info "Legacy Cognito M2M client invalidated; issued tokens are draining."
     log_info "Cleanup resumes on the first deploy after ${drain_seconds} seconds."
 }
