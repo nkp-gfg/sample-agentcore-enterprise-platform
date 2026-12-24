@@ -10,6 +10,7 @@ Uses /{project}/{env}/ SSM parameter path convention.
 import base64
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -71,6 +72,52 @@ def get_workshop_config(project: str | None = None, env: str | None = None) -> d
         "region": region,
         "ssm_prefix": get_ssm_prefix(project, env),
     }
+
+
+_GATEWAY_ID_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_URL_ALLOWED_CHARS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+
+
+class UntrustedGatewayURL(ValueError):
+    """The gateway URL is not an AgentCore gateway endpoint in this region."""
+
+
+def trusted_gateway_url(url: str, region: str | None = None) -> str:
+    """Return ``url`` rebuilt from its parts if it may receive the M2M token.
+
+    The gateway URL lives in a plain SSM String parameter, so anyone able to
+    overwrite it could otherwise collect the platform's machine token. Only
+    ``https://{gateway-id}.gateway.bedrock-agentcore.{region}.amazonaws.com``
+    is accepted: no userinfo, no explicit port, one DNS label for the id.
+    """
+    region = region or resolve_region()
+    suffix = f".gateway.bedrock-agentcore.{region}.amazonaws.com"
+    if not isinstance(url, str) or not _URL_ALLOWED_CHARS.fullmatch(url):
+        raise UntrustedGatewayURL(f"gateway URL has unexpected characters: {url!r}")
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    gateway_id = host[: -len(suffix)] if host.endswith(suffix) else ""
+    if (
+        parts.scheme != "https"
+        or parts.netloc.lower() != host
+        or not _GATEWAY_ID_LABEL.fullmatch(gateway_id)
+    ):
+        raise UntrustedGatewayURL(
+            f"refusing to send the M2M token to {url!r}: expected "
+            f"https://<gateway-id>{suffix}/..."
+        )
+    return urllib.parse.urlunsplit(("https", host, parts.path, parts.query, ""))
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def no_redirect_opener() -> urllib.request.OpenerDirector:
+    """urllib opener that surfaces a 3xx as HTTPError instead of following it,
+    so a bearer token is never replayed to a Location chosen by the server."""
+    return urllib.request.build_opener(_RefuseRedirect)
 
 
 def get_m2m_token(

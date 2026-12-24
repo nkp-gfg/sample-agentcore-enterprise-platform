@@ -22,7 +22,14 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from utils import get_m2m_token, get_ssm_param, resolve_region
+from utils import (
+    UntrustedGatewayURL,
+    get_m2m_token,
+    get_ssm_param,
+    no_redirect_opener,
+    resolve_region,
+    trusted_gateway_url,
+)
 
 REGION = resolve_region()
 MAX_RUNTIME_RESPONSE_BYTES = 1024 * 1024
@@ -361,8 +368,8 @@ def invoke_a2a(
 
 def list_tools() -> str:
     """POST MCP tools/list to the gateway with a Bearer M2M token."""
+    gateway_url = trusted_gateway_url(get_ssm_param("gateway/url"))
     token = get_m2m_token()
-    gateway_url = get_ssm_param("gateway/url")
     req = urllib.request.Request(
         gateway_url,
         data=json.dumps(
@@ -374,7 +381,7 @@ def list_tools() -> str:
             "Accept": "application/json, text/event-stream",
         },
     )
-    response = urllib.request.urlopen(  # nosec B310 — https URL from SSM
+    response = no_redirect_opener().open(  # nosec B310 — gateway host checked above
         req,
         timeout=180,
     )
@@ -455,7 +462,7 @@ def main():
         # Surface the real error — users need the status and body to debug
         print(f"HTTP {e.code}: {e.read().decode()}", file=sys.stderr)
         sys.exit(1)
-    except (RuntimeVerificationError, ToolVerificationError) as e:
+    except (RuntimeVerificationError, ToolVerificationError, UntrustedGatewayURL) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         sys.exit(1)
 

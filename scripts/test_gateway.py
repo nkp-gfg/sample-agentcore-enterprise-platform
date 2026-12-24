@@ -3,7 +3,8 @@
 Test AgentCore Gateway directly: MCP tools/list plus one tools/call.
 
 Auth is the shared M2M client_credentials flow (utils.get_m2m_token); the
-gateway URL comes from SSM /{project}/{env}/gateway/url.
+gateway URL comes from SSM /{project}/{env}/gateway/url and must be an
+AgentCore gateway host in the current region (utils.trusted_gateway_url).
 
 Usage:
     python scripts/test_gateway.py
@@ -15,16 +16,33 @@ import json
 import sys
 
 import requests
-from utils import get_m2m_token, get_ssm_param, print_msg, print_section
+from utils import (
+    UntrustedGatewayURL,
+    get_m2m_token,
+    get_ssm_param,
+    print_msg,
+    print_section,
+    trusted_gateway_url,
+)
 
 HEADERS_ACCEPT = "application/json, text/event-stream"
 TOOL_NAME = "sample-tool___text_analysis_tool"
+
+
+def require_trusted_gateway_url(gateway_url: str) -> str:
+    """trusted_gateway_url, reported and exited on like any other failure here."""
+    try:
+        return trusted_gateway_url(gateway_url)
+    except UntrustedGatewayURL as e:
+        print_msg(str(e), "error")
+        sys.exit(1)
 
 
 def mcp_request(
     gateway_url: str, token: str, method: str, params: dict | None = None
 ) -> dict:
     """POST one MCP JSON-RPC request to the gateway."""
+    gateway_url = require_trusted_gateway_url(gateway_url)
     payload = {"jsonrpc": "2.0", "id": method, "method": method}
     if params:
         payload["params"] = params
@@ -37,6 +55,7 @@ def mcp_request(
             "Accept": HEADERS_ACCEPT,
         },
         timeout=30,
+        allow_redirects=False,
     )
     if response.status_code != 200:
         print_msg(
@@ -55,7 +74,9 @@ def main():
     print_section("AgentCore Gateway Direct Test")
 
     print("1. Fetching configuration...")
-    gateway_url = get_ssm_param("gateway/url", args.project, args.env)
+    gateway_url = require_trusted_gateway_url(
+        get_ssm_param("gateway/url", args.project, args.env)
+    )
     print_msg(f"Gateway URL: {gateway_url}")
 
     print("\n2. Getting M2M access token...")
