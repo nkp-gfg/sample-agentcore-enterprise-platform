@@ -55,6 +55,71 @@ def get_ssm_params(
     return {name: get_ssm_param(name, project, env) for name in param_names}
 
 
+class RuntimeArnMismatchError(RuntimeError):
+    """A runtime ARN is not the one this deployment's runtime stack created."""
+
+
+def created_runtime_arn(
+    component: str,
+    project: str | None = None,
+    env: str | None = None,
+    region: str | None = None,
+) -> str:
+    """RuntimeArn output of the {project}-{env}-runtime-{component} stack."""
+    project = project or os.environ.get("PROJECT_NAME", DEFAULT_PROJECT)
+    env = env or os.environ.get("ENVIRONMENT", DEFAULT_ENV)
+    region = region or resolve_region()
+    stack_name = f"{project}-{env}-runtime-{component}"
+    try:
+        stacks = boto3.client(
+            "cloudformation", region_name=region
+        ).describe_stacks(StackName=stack_name)["Stacks"]
+    except ClientError as exc:
+        raise RuntimeArnMismatchError(
+            f"could not read runtime stack {stack_name}: {exc}"
+        ) from exc
+    outputs = {
+        output.get("OutputKey"): output.get("OutputValue")
+        for stack in stacks[:1]
+        for output in stack.get("Outputs") or []
+    }
+    arn = outputs.get("RuntimeArn")
+    if not isinstance(arn, str) or not arn:
+        raise RuntimeArnMismatchError(f"runtime stack {stack_name} has no RuntimeArn")
+    return arn
+
+
+def resolve_runtime_arn(
+    component: str,
+    runtime_arn: str | None = None,
+    *,
+    project: str | None = None,
+    env: str | None = None,
+    region: str | None = None,
+) -> str:
+    """Return the runtime ARN to invoke, bound to the runtime this deployment created.
+
+    SSM runtimes/<component>/arn (or an explicit ARN) is only a request: anyone
+    with ssm:PutParameter can point it at another runtime, which would then
+    receive the platform machine token or a call signed with the operator's
+    credentials. It is accepted only when it equals the runtime stack's
+    RuntimeArn output exactly. Callers must invoke the returned value and must
+    not re-read SSM afterwards.
+    """
+    created = created_runtime_arn(component, project, env, region)
+    requested = (
+        runtime_arn
+        if runtime_arn is not None
+        else get_ssm_param(f"runtimes/{component}/arn", project, env)
+    )
+    if requested != created:
+        raise RuntimeArnMismatchError(
+            f"refusing to invoke {requested!r}: it is not the {component} runtime "
+            f"this deployment created ({created!r})"
+        )
+    return created
+
+
 def get_workshop_config(project: str | None = None, env: str | None = None) -> dict:
     """
     Get workshop configuration from SSM parameters and environment.

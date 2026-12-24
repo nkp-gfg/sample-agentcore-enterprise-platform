@@ -22,7 +22,13 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from utils import get_m2m_token, get_ssm_param, resolve_region
+from utils import (
+    RuntimeArnMismatchError,
+    get_m2m_token,
+    get_ssm_param,
+    resolve_region,
+    resolve_runtime_arn,
+)
 
 REGION = resolve_region()
 MAX_RUNTIME_RESPONSE_BYTES = 1024 * 1024
@@ -57,8 +63,8 @@ def _runtime_url(
     runtime_arn: str | None = None,
     region: str | None = None,
 ) -> str:
-    runtime_arn = runtime_arn or get_ssm_param(f"runtimes/{component}/arn")
     region = region or REGION
+    runtime_arn = resolve_runtime_arn(component, runtime_arn, region=region)
     return (
         f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/"
         f"{urllib.parse.quote(runtime_arn, safe='')}/invocations?qualifier=DEFAULT"
@@ -338,7 +344,7 @@ def invoke_a2a(
         },
     }
     region = region or REGION
-    runtime_arn = runtime_arn or get_ssm_param(f"runtimes/{component}/arn")
+    runtime_arn = resolve_runtime_arn(component, runtime_arn, region=region)
     client = boto3.client("bedrock-agentcore", region_name=region)
     response = client.invoke_agent_runtime(
         agentRuntimeArn=runtime_arn,
@@ -455,7 +461,11 @@ def main():
         # Surface the real error — users need the status and body to debug
         print(f"HTTP {e.code}: {e.read().decode()}", file=sys.stderr)
         sys.exit(1)
-    except (RuntimeVerificationError, ToolVerificationError) as e:
+    except (
+        RuntimeArnMismatchError,
+        RuntimeVerificationError,
+        ToolVerificationError,
+    ) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         sys.exit(1)
 

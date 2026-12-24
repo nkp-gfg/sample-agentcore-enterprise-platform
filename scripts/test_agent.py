@@ -24,12 +24,14 @@ import requests
 from colorama import Fore, Style
 
 from utils import (
+    RuntimeArnMismatchError,
     authenticate_cognito,
     generate_session_id,
     get_ssm_param,
     get_workshop_config,
     print_msg,
     print_section,
+    resolve_runtime_arn,
 )
 
 
@@ -129,7 +131,13 @@ def main():
     # Fetch from SSM: /{project}/{env}/auth/* and /{project}/{env}/runtimes/*
     user_pool_id = get_ssm_param("auth/user-pool-id", args.project, args.env)
     client_id = get_ssm_param("auth/app-client-id", args.project, args.env)
-    runtime_arn = get_ssm_param(f"runtimes/{args.component}/arn", args.project, args.env)
+    try:
+        runtime_arn = resolve_runtime_arn(
+            args.component, project=args.project, env=args.env, region=region
+        )
+    except RuntimeArnMismatchError as e:
+        print_msg(str(e), "error")
+        sys.exit(1)
 
     print_msg("Configuration fetched")
     print(f"  Runtime ARN: {runtime_arn}")
