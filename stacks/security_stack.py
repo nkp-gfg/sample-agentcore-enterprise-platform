@@ -43,10 +43,12 @@ class SecurityStack(cdk.Stack):
 
         # CloudTrail for AgentCore API auditing
         if enable_cloudtrail:
+            # No bucket_name: S3 names are global, and a name derived from the
+            # project, environment and account can be created first by another
+            # account, which blocks this stack. CloudFormation generates one.
             trail_bucket = s3.Bucket(
                 self,
                 "TrailBucket",
-                bucket_name=f"{prefix}-cloudtrail-{self.account}",
                 removal_policy=lifecycle_policy,
                 auto_delete_objects=not retain_data,
                 encryption=(
@@ -66,6 +68,7 @@ class SecurityStack(cdk.Stack):
                 enable_file_validation=retain_data,
                 is_multi_region_trail=retain_data,
             )
+            cdk.CfnOutput(self, "TrailBucketName", value=trail_bucket.bucket_name)
 
         if self.kms_key:
             cdk.CfnOutput(self, "KmsKeyArn", value=self.kms_key.key_arn)
