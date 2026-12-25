@@ -77,12 +77,12 @@ DESCRIPTIONS: dict[str, str] = {
     "security.require_guardrails": "IAM-denies Bedrock inference without a Guardrail on the runtime roles, creates a baseline guardrail per runtime and injects it into the agents. Incompatible with the `claude-sdk-*` patterns, which cannot attach one.",
     "security.cedar.enabled": "Cedar policy engine on the gateway (tool-level authorization).",
     "security.cedar.mode": "`LOG_ONLY` records decisions without enforcing; flip to `ENFORCE` only after reading the logs on live traffic.",
-    "security.traceability": "SNS + EventBridge alerts on sensitive API calls. Requires `cloudtrail_alerting`, the rule only matches CloudTrail management events.",
+    "security.traceability": "SNS + EventBridge alerts on sensitive API calls, delivered to `observability.alarm_email`. Requires `cloudtrail_alerting` (the rule only matches CloudTrail management events) and `observability.alarm_email`.",
     "security.org_id": "AWS Organizations id (`o-…`) the VPC endpoint and Memory policies are scoped to. Empty is fine (deploy.sh prompts); a placeholder is rejected.",
     # observability
     "observability.transaction_search": "Configure CloudWatch Transaction Search so runtime traces are searchable. Account-scoped, not per stack.",
     "observability.alarms": "CloudWatch alarms per deployed resource, an SNS ops topic and the platform dashboard.",
-    "observability.alarm_email": "Inbox subscribed to the alarm topic (SNS sends a confirmation first). Empty = topic without subscription; placeholders are rejected.",
+    "observability.alarm_email": "Inbox subscribed to the alarm topic and, with `traceability`, the security-alerts topic (SNS sends a confirmation first). Required by `traceability`; otherwise empty = alarm topic without subscription. Placeholders are rejected.",
     "observability.log_retention_days": "CloudWatch log retention for platform-managed log groups. Supported values map to native CloudWatch periods: 30, 90, 180, or 365 days.",
     # migration
     "migration": "Move an existing agent onto the platform. Absent = no migration, everything behaves as before. Stack names do not change: the migrated agent deploys as `…-runtime-orchestrator` on both targets.",

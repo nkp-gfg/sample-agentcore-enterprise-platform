@@ -42,3 +42,5 @@ security:
 
 observability:
   transaction_search: true
+  # traceability alerts go to this inbox: replace it, or export ALARM_EMAIL
+  alarm_email: ops@REPLACE_ME.invalid

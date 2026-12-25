@@ -94,7 +94,7 @@ Who issues the tokens the platform trusts.
 | `security.require_guardrails` | bool | `False` | `REQUIRE_GUARDRAILS` | IAM-denies Bedrock inference without a Guardrail on the runtime roles, creates a baseline guardrail per runtime and injects it into the agents. Incompatible with the `claude-sdk-*` patterns, which cannot attach one. |
 | `security.cedar.enabled` | bool | `False` | `ENABLE_CEDAR` | Cedar policy engine on the gateway (tool-level authorization). |
 | `security.cedar.mode` | one of: `LOG_ONLY`, `ENFORCE` | `'LOG_ONLY'` | `CEDAR_MODE` | `LOG_ONLY` records decisions without enforcing; flip to `ENFORCE` only after reading the logs on live traffic. |
-| `security.traceability` | bool | `False` | `ENABLE_TRACEABILITY` | SNS + EventBridge alerts on sensitive API calls. Requires `cloudtrail_alerting`, the rule only matches CloudTrail management events. |
+| `security.traceability` | bool | `False` | `ENABLE_TRACEABILITY` | SNS + EventBridge alerts on sensitive API calls, delivered to `observability.alarm_email`. Requires `cloudtrail_alerting` (the rule only matches CloudTrail management events) and `observability.alarm_email`. |
 | `security.org_id` | str | `""` | `ORG_ID` | AWS Organizations id (`o-…`) the VPC endpoint and Memory policies are scoped to. Empty is fine (deploy.sh prompts); a placeholder is rejected. |
 
 ## `observability:`
@@ -103,7 +103,7 @@ Who issues the tokens the platform trusts.
 |---|---|---|---|---|
 | `observability.transaction_search` | bool | `True` | `ENABLE_TRANSACTION_SEARCH` | Configure CloudWatch Transaction Search so runtime traces are searchable. Account-scoped, not per stack. |
 | `observability.alarms` | bool | `False` | `ENABLE_ALARMS` | CloudWatch alarms per deployed resource, an SNS ops topic and the platform dashboard. |
-| `observability.alarm_email` | str | `""` | `ALARM_EMAIL` | Inbox subscribed to the alarm topic (SNS sends a confirmation first). Empty = topic without subscription; placeholders are rejected. |
+| `observability.alarm_email` | str | `""` | `ALARM_EMAIL` | Inbox subscribed to the alarm topic and, with `traceability`, the security-alerts topic (SNS sends a confirmation first). Required by `traceability`; otherwise empty = alarm topic without subscription. Placeholders are rejected. |
 | `observability.log_retention_days` | int | `30` | `LOG_RETENTION_DAYS` | CloudWatch log retention for platform-managed log groups. Supported values map to native CloudWatch periods: 30, 90, 180, or 365 days. |
 
 ## `migration:`
@@ -441,6 +441,8 @@ security:
 observability:
   transaction_search: true
   alarms: true                # CloudWatch alarms + the platform dashboard
+  # traceability alerts go to this inbox: replace it, or export ALARM_EMAIL
+  alarm_email: ops@REPLACE_ME.invalid
 ```
 
 </details>
@@ -550,6 +552,8 @@ security:
 
 observability:
   transaction_search: true
+  # traceability alerts go to this inbox: replace it, or export ALARM_EMAIL
+  alarm_email: ops@REPLACE_ME.invalid
 ```
 
 </details>
