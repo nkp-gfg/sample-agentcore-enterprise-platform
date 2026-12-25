@@ -27,7 +27,7 @@ them.
 | SNS topic `{prefix}-platform-alarms` | `alarms` | Alarm + OK actions for every alarm; optional email subscription |
 | CloudWatch alarms (per resource, below) | `alarms` | All treat missing data as `NOT_BREACHING` |
 | CloudWatch dashboard `{prefix}-platform` | `alarms` | Traffic, errors, latency per resource + account-level Bedrock widgets |
-| SNS topic `{prefix}-agentcore-security-alerts` + EventBridge rule | `traceability` | Fires on sensitive AgentCore config-change API calls (`CreateGateway`, `DeleteMemory`, `PutResourcePolicy`, …) via CloudTrail |
+| SNS topic `{prefix}-agentcore-security-alerts` + EventBridge rule | `traceability` | Fires on sensitive AgentCore config-change API calls via CloudTrail: create/update/delete of gateways, gateway targets, agent runtimes and their endpoints, OAuth2 and API-key credential providers, workload identities, Cedar policies and policy engines, plus `SynchronizeGatewayTargets`, `SetTokenVaultCMK`, `PutResourcePolicy`/`DeleteResourcePolicy`, and `DeleteMemory` |
 
 ## Metric namespaces and dimensions
 
