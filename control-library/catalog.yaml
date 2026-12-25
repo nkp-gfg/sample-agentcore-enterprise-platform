@@ -307,8 +307,11 @@ controls:
     engine: [terraform]
     default_mode: enforce
     params: {}
-    # Denies API_KEY and JWT_PASSTHROUGH credential providers. Edit the array to change the
-    # denied set.
+    # Allow-list of target credential providers (GATEWAY_IAM_ROLE, OAUTH, JWT_SVID). Every
+    # other type is denied, including API_KEY (stored secret), JWT_PASSTHROUGH and
+    # CALLER_IAM_CREDENTIALS (both forward the gateway caller's identity to the target), and
+    # any type AWS adds later. A Null guard scopes the deny to requests that include
+    # CredentialProviderType. Edit the array to change the allow-list.
     validate: [checkov, access-analyzer]
 
   - id: scp.gateway.targets-restrict-type
