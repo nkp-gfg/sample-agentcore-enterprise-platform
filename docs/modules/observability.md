@@ -21,7 +21,7 @@ them.
 | Resource | Condition | Notes |
 |---|---|---|
 | CloudWatch Logs resource policy `{prefix}-transaction-search-xray` | `transaction_search` (default on) | Lets X-Ray write the span log groups (`aws/spans`, `/aws/application-signals/data`); confused-deputy guarded by `SourceArn`/`SourceAccount` |
-| Custom resource: `xray:UpdateTraceSegmentDestination` → `CloudWatchLogs` | `transaction_search` | `AwsCustomResource` with **no onDelete** — see Gotchas |
+| Custom resource: `xray:UpdateTraceSegmentDestination` → `CloudWatchLogs` | `transaction_search` | Dedicated Lambda (`infra_utils/trace_destination/index.js`) that makes only that call and ignores the event body; does nothing on Delete — see Gotchas |
 | Log group per monitored resource | always | `/aws/bedrock-agentcore/{prefix}/{resource}`, 1-month retention |
 | `AWS::Logs::DeliverySource` / `DeliveryDestination` / `Delivery` per resource | always | Vended `APPLICATION_LOGS` delivery into the log group above |
 | SNS topic `{prefix}-platform-alarms` | `alarms` | Alarm + OK actions for every alarm; optional email subscription |
@@ -76,6 +76,9 @@ permissions — see [the runtime module](runtime.md)).
   log groups and starts Application Signals discovery (service-linked role,
   CloudTrail service-linked channel). The full statement set lives in
   `infra_utils/transaction_search.py`, sourced from the AWS prerequisites page.
+  The handler is deliberately not an `AwsCustomResource`: that provider runs
+  whatever SDK call the invoke event names, so any principal in the account
+  allowed `lambda:InvokeFunction` on it could use this role.
 - The X-Ray logs resource policy is conditioned on `aws:SourceArn` and
   `aws:SourceAccount` — only X-Ray acting for this account may write spans.
 - Neither SNS topic is KMS-encrypted; add a CMK if alert contents are
