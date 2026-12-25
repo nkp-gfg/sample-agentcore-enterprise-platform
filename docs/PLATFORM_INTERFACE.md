@@ -25,6 +25,7 @@ All parameters live under `/{project}/{environment}/` (default:
 | `auth/m2m-client-id` | client_credentials client (machines). Direct mode: the same app registration as `app-client-id` |
 | `auth/m2m-scope` | Scope to request for a machine token: `agentcore/invoke` (brokered) or `<client_id>/.default` (direct) |
 | `auth/m2m-client-secret-name` | Secrets Manager name of the M2M client secret (generated Cognito secret in brokered mode; IdP app secret in direct mode) |
+| `auth/hosted-domain` | Cognito hosted-domain hostname, no scheme (brokered only). Its prefix is random per stack — read it, do not derive it |
 | `gateway/url` | MCP gateway endpoint — `tools/list` / `tools/call` with a Bearer JWT |
 | `identity/gateway-credential-provider-name` | Token-vault provider agents use via `@requires_access_token` |
 | `memory/memory-id`, `memory/memory-arn` | AgentCore Memory for this deployment |
@@ -54,8 +55,8 @@ mode the issuer is the customer's IdP and the same two shapes apply with
   your use case verifies one issuer regardless of the customer's IdP
   (docs/ENTERPRISE_IDP.md).
 - **Machines**: client_credentials with `auth/m2m-client-id` against the
-  Cognito domain's `/oauth2/token` (scripts/utils.py `get_m2m_token` is the
-  reference).
+  Cognito domain's `/oauth2/token` at `https://{auth/hosted-domain}`
+  (scripts/utils.py `get_m2m_token` is the reference).
 
 Both produce a Bearer JWT accepted by the gateway (CUSTOM_JWT authorizer) and
 the HTTP runtimes' `/invocations` endpoint. Two caveats that cost real
