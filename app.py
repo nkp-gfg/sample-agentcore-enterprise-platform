@@ -133,6 +133,11 @@ transition_m2m_consumers = (
     app.node.try_get_context("transition_m2m_consumers") == "true"
 )
 retired_m2m_client_id = app.node.try_get_context("retired_m2m_client_id") or ""
+# Internal upgrade switch. deploy.sh sets it only when the deployed user pool
+# already owns the account-id hosted-domain prefix new stacks no longer use.
+keep_legacy_cognito_domain = (
+    app.node.try_get_context("keep_legacy_cognito_domain") == "true"
+)
 
 
 # Security control feature flags (control-library / scope-split model).
@@ -470,6 +475,7 @@ if not is_fed_workload:
             retain_legacy_m2m_export or retain_legacy_m2m_client
         ),
         retain_data=production_mode,
+        keep_legacy_domain_prefix=keep_legacy_cognito_domain,
         env=cdk_env,
     )
 

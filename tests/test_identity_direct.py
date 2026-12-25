@@ -103,11 +103,10 @@ def test_design_prints_cognito_redirect_uri_for_brokered_idp():
     )
     t = "\n".join(design_plan(c, account="444333641315"))
     assert "Sign-in: entra_id via Cognito (brokered)" in t
-    assert (
-        "https://agentcore-workshop-dev-444333641315.auth.us-east-1"
-        ".amazoncognito.com/oauth2/idpresponse" in t
-    )
-    assert "<account-id>" in "\n".join(design_plan(c))  # no account known yet
+    assert "https://<hosted-domain>/oauth2/idpresponse" in t
+    assert "/agentcore-workshop/dev/auth/hosted-domain" in t
+    # The prefix is fixed at stack creation, not derivable from the account.
+    assert "444333641315.auth" not in t
 
 
 # ── authorizer shape ──

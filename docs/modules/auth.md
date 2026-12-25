@@ -41,7 +41,8 @@ the stack deploys, only what it contains — the contract, the dashboard and
 | Resource | Name pattern | Purpose |
 |---|---|---|
 | `AWS::Cognito::UserPool` | `{prefix}-user-pool` | Email sign-in and recovery. Self-signup is enabled only for the Cognito-only workshop path; enterprise IdP users must enter through the corporate provider |
-| Cognito user pool domain | `{prefix}-{account}` | Hosted UI / OAuth endpoints (`…​.auth.{region}.amazoncognito.com`) |
+| Cognito user pool domain | `{prefix}-{20 random hex}` | Hosted UI / OAuth endpoints (`…​.auth.{region}.amazoncognito.com`). Prefixes are first-come across AWS accounts, so the suffix is drawn once at deploy time by a small custom resource and is not derivable from public names. Stacks created before this keep their `{prefix}-{account}` domain (`deploy.sh` checks the user pool owns it) |
+| Custom resource + Lambda | (CDK-generated) | Draws the random hosted-domain prefix once; updates keep it |
 | `AWS::Cognito::UserPoolResourceServer` | identifier `agentcore` | Defines the custom scope `agentcore/invoke` |
 | App client | `{prefix}-app-client` | Authorization-code grant, has a secret — humans via the hosted UI |
 | Web client | `{prefix}-web-client` | Authorization-code grant with PKCE, no secret — browser SPAs |
@@ -49,7 +50,7 @@ the stack deploys, only what it contains — the contract, the dashboard and
 | `UserPoolIdentityProviderOidc` (optional) | `EntraID` / `Okta` / `PingIdentity` | Federated OIDC provider, created only when `idp_type` is not `cognito` |
 | CDK custom resource + singleton Lambda | (CDK-generated) | Calls `DescribeUserPoolClient` to obtain the generated M2M secret inside this stack |
 | `AWS::SecretsManager::Secret` | (CloudFormation-generated) | Stores the generated M2M secret so downstream stacks consume a dynamic reference rather than exporting the secret value |
-| 8 × `AWS::SSM::Parameter` | `/{project}/{environment}/auth/*` | Cross-stack / cross-account discovery (see Interfaces) |
+| 9 × `AWS::SSM::Parameter` | `/{project}/{environment}/auth/*` | Cross-stack / cross-account discovery (see Interfaces) |
 
 ### `mode: direct`
 
@@ -96,6 +97,7 @@ SSM parameters under `/{project}/{environment}/auth/` (part of
 | `m2m-client-id` | `client_credentials` client (machines) | The same Entra client id |
 | `m2m-scope` | `agentcore/invoke` | `{client_id}/.default` |
 | `m2m-client-secret-name` | Secrets Manager **name** containing the generated Cognito client secret | Secrets Manager **name** of the IdP client secret |
+| `hosted-domain` | Hosted-domain hostname (`{prefix}.auth.{region}.amazoncognito.com`, no scheme) — machine login and the IdP redirect URI read it | — |
 
 Explicit stack outputs: `IssuerUrl`, `DiscoveryUrl`, `AppClientId`,
 `M2MClientId`, `IdPType`, `IdPMode` in both modes; brokered adds

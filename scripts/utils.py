@@ -79,9 +79,9 @@ def get_m2m_token(
     """
     Get an M2M access token via the Cognito client_credentials grant (scope agentcore/invoke).
 
-    Reads user-pool-id, m2m-client-id, and the Secrets Manager reference from
-    SSM, then POSTs to the Cognito hosted domain token endpoint
-    https://{project}-{env}-{account}.auth.{region}.amazoncognito.com/oauth2/token.
+    Reads user-pool-id, m2m-client-id, the Secrets Manager reference, and the
+    hosted domain from SSM, then POSTs to the Cognito hosted domain token
+    endpoint https://{hosted-domain}/oauth2/token.
     Deployments created before the secret reference existed fall back to
     DescribeUserPoolClient for compatibility.
     """
@@ -111,9 +111,11 @@ def get_m2m_token(
             "UserPoolClient"
         ]["ClientSecret"]
 
-    # The Cognito domain prefix includes the account ID (see auth stack)
-    account = boto3.client("sts", region_name=region).get_caller_identity()["Account"]
-    token_url = f"https://{project}-{env}-{account}.auth.{region}.amazoncognito.com/oauth2/token"
+    # The auth stack publishes the hosted domain it actually created; the
+    # prefix is not derivable from public names. A stack deployed before the
+    # parameter existed must be redeployed rather than guessed at.
+    hosted_domain = get_ssm_param("auth/hosted-domain", project, env)
+    token_url = f"https://{hosted_domain}/oauth2/token"
 
     basic_auth = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
     data = urllib.parse.urlencode(

@@ -8,11 +8,21 @@ Implements Requirement 5: Identity Provider Integration
 - SSM Parameters published for cross-stack consumption
 """
 
+from pathlib import Path
+
 import aws_cdk as cdk
 from aws_cdk import aws_cognito as cognito
+from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_logs as logs
 from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk import aws_ssm as ssm
 from constructs import Construct
+
+from stacks.cognito_domain_prefix_handler import SUFFIX_BYTES
+
+_PREFIX_HANDLER = Path(__file__).with_name("cognito_domain_prefix_handler.py")
+# A Cognito prefix is at most 63 characters: label, "-", then the hex suffix.
+_DOMAIN_LABEL_MAX = 63 - 1 - 2 * SUFFIX_BYTES
 
 
 class AuthStack(cdk.Stack):
@@ -31,6 +41,7 @@ class AuthStack(cdk.Stack):
         retain_legacy_m2m_client: bool = False,
         publish_legacy_m2m_interface: bool = False,
         retain_data: bool = False,
+        keep_legacy_domain_prefix: bool = False,
         **kwargs,
     ):
         """
@@ -46,6 +57,9 @@ class AuthStack(cdk.Stack):
                 - ping: {issuer_url, client_id, client_secret_name}
             client_secret_name is the NAME of a Secrets Manager secret holding the
             IdP client secret — never the secret value itself.
+            keep_legacy_domain_prefix: keep the '{project}-{env}-{account}'
+                hosted-domain prefix. Only for a brokered stack whose user pool
+                already holds that domain; replacing it would fail the update.
         """
         super().__init__(scope, id, **kwargs)
 
@@ -122,11 +136,27 @@ class AuthStack(cdk.Stack):
         )
 
         # ── User Pool Domain ──
-        self.user_pool.add_domain(
+        # Prefix domains are first-come per region across all AWS accounts, so
+        # a prefix computable from public names (project, environment, account)
+        # can be claimed by anyone before this stack reaches the domain and
+        # blocks the deploy. New stacks draw a random suffix once, at deploy
+        # time; a failed create rolls back and the retry draws a new one.
+        # keep_legacy_domain_prefix only keeps the old name on a stack whose
+        # user pool already owns it (scripts/deploy.sh).
+        if keep_legacy_domain_prefix:
+            domain_prefix = f"{prefix}-{self.account}"
+        else:
+            domain_prefix = self._random_domain_prefix(
+                prefix[:_DOMAIN_LABEL_MAX], lifecycle_policy
+            )
+        self.user_pool_domain = self.user_pool.add_domain(
             "Domain",
             cognito_domain=cognito.CognitoDomainOptions(
-                domain_prefix=f"{prefix}-{self.account}",
+                domain_prefix=domain_prefix,
             ),
+        )
+        hosted_domain = (
+            f"{self.user_pool_domain.domain_name}.auth.{self.region}.amazoncognito.com"
         )
 
         # ── Federated Identity Provider (optional) ──
@@ -378,6 +408,7 @@ class AuthStack(cdk.Stack):
                 "m2m-client-id": published_m2m_client.user_pool_client_id,
                 "m2m-client-secret-name": published_m2m_secret_store.secret_name,
                 "m2m-scope": "agentcore/invoke",
+                "hosted-domain": hosted_domain,
             },
         )
 
@@ -396,7 +427,7 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(
             self,
             "DomainUrl",
-            value=f"https://{prefix}-{self.account}.auth.{self.region}.amazoncognito.com",
+            value=f"https://{hosted_domain}",
         )
         cdk.CfnOutput(self, "IdPType", value=idp_type)
         cdk.CfnOutput(self, "IdPMode", value="brokered")
@@ -439,6 +470,35 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(self, "M2MClientId", value=self._direct_client_id)
         cdk.CfnOutput(self, "IdPType", value=idp_type)
         cdk.CfnOutput(self, "IdPMode", value="direct")
+
+    def _random_domain_prefix(
+        self, label: str, lifecycle_policy: cdk.RemovalPolicy
+    ) -> str:
+        """'{label}-{random hex}', drawn once when the resource is created."""
+        log_group = logs.LogGroup(
+            self,
+            "DomainPrefixLogs",
+            retention=logs.RetentionDays.ONE_MONTH,
+            removal_policy=lifecycle_policy,
+        )
+        handler = lambda_.Function(
+            self,
+            "DomainPrefixFn",
+            description="Draws the random Cognito hosted-domain prefix once",
+            runtime=lambda_.Runtime.PYTHON_3_13,
+            handler="index.handler",
+            code=lambda_.Code.from_inline(_PREFIX_HANDLER.read_text()),
+            timeout=cdk.Duration.seconds(60),
+            memory_size=128,
+            log_group=log_group,
+        )
+        resource = cdk.CustomResource(
+            self,
+            "DomainPrefix",
+            service_token=handler.function_arn,
+            properties={"Label": label},
+        )
+        return resource.ref
 
     def _publish(self, project_name: str, environment: str, params: dict) -> None:
         for key, value in params.items():

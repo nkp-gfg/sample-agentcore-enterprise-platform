@@ -791,7 +791,29 @@ build_context_args() {
     # Agent framework pattern (validated above; always set)
     CONTEXT_ARGS+=(-c "agent_pattern=${AGENT_PATTERN}")
 
+    legacy_cognito_domain_owned && CONTEXT_ARGS+=(-c "keep_legacy_cognito_domain=true")
+
     return 0
+}
+
+legacy_cognito_domain_owned() {
+    # New brokered auth stacks use an unguessable hosted-domain prefix. A user
+    # pool created earlier already holds "${PREFIX}-${ACCOUNT_ID}"; replacing
+    # that domain would fail the update, so keep it — but only when this
+    # stack's own user pool is the owner. Anything else (no stack, a stack
+    # rolled back, a lookup error) gets the new prefix.
+    [ "${DRY_RUN:-0}" != "1" ] && [ -n "${ACCOUNT_ID:-}" ] || return 1
+    [ "${IDP_MODE:-brokered}" = "brokered" ] || return 1
+    local pool domain
+    pool=$(aws cloudformation describe-stacks --stack-name "${PREFIX}-auth" \
+            --region "$AWS_REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" \
+            --output text 2>/dev/null) || return 1
+    case "$pool" in "" | None) return 1 ;; esac
+    domain=$(aws cognito-idp describe-user-pool --user-pool-id "$pool" \
+            --region "$AWS_REGION" --query "UserPool.Domain" \
+            --output text 2>/dev/null) || return 1
+    [ "$domain" = "${PREFIX}-${ACCOUNT_ID}" ]
 }
 
 # apply_flags "KEY=value ..." LABEL — export each pair unless the user already

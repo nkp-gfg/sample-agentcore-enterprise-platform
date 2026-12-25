@@ -117,15 +117,16 @@ and app name.
 
 ### 1. Get the redirect URI Cognito will use
 
-It is derived from the project, environment, and account, so you can compute it
-before the IdP exists:
+The hosted-domain prefix is drawn at random when the auth stack is first
+created (a predictable one could be claimed by another AWS account first), so
+read it back from the deployed stack:
 
 ```bash
 DOMAIN=$(aws cloudformation describe-stacks \
   --stack-name <prefix>-auth \
   --query "Stacks[0].Outputs[?OutputKey=='DomainUrl'].OutputValue" --output text)
 echo "$DOMAIN/oauth2/idpresponse"
-# https://<prefix>-<account>.auth.<region>.amazoncognito.com/oauth2/idpresponse
+# https://<hosted-domain>/oauth2/idpresponse  (also SSM /<project>/<env>/auth/hosted-domain)
 ```
 
 If the auth stack does not exist yet, deploy it once with `IDP_TYPE=cognito`
@@ -137,7 +138,7 @@ If the auth stack does not exist yet, deploy it once with `IDP_TYPE=cognito`
 az ad app create \
   --display-name "AgentCore Accelerator" \
   --sign-in-audience AzureADMyOrg \
-  --web-redirect-uris "https://<prefix>-<account>.auth.<region>.amazoncognito.com/oauth2/idpresponse" \
+  --web-redirect-uris "https://<hosted-domain>/oauth2/idpresponse" \
   --query "{appId:appId,id:id}"
 ```
 
