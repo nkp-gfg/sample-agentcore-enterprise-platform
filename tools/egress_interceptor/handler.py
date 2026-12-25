@@ -10,7 +10,8 @@ Applies a Bedrock Guardrail to Gateway traffic for defense-in-depth egress contr
 
 Interceptor contract (per AgentCore Gateway docs / CDK LambdaInterceptor):
   event  = {"mcp": {"gatewayRequest": {...}}}   for REQUEST
-           {"mcp": {"gatewayResponse": {...}}}  for RESPONSE
+           {"mcp": {"gatewayRequest": {...},
+                    "gatewayResponse": {...}}}  for RESPONSE (both fields are present)
   return = {"interceptorOutputVersion": "1.0",
             "mcp": {"transformedGatewayRequest": {...}}}   for REQUEST
            {"interceptorOutputVersion": "1.0",
@@ -105,16 +106,8 @@ def handler(event, context):
     logger.info("interceptor event: %s", json.dumps(event)[:2000])
     mcp = event.get("mcp", {}) or {}
 
-    if "gatewayRequest" in mcp:
-        try:
-            transformed = _mask_tree(mcp["gatewayRequest"], "INPUT")
-        except GuardrailBlocked as exc:
-            return _blocked_response("REQUEST", str(exc))
-        return {
-            "interceptorOutputVersion": _OUTPUT_VERSION,
-            "mcp": {"transformedGatewayRequest": transformed},
-        }
-
+    # RESPONSE events also carry the original gatewayRequest, so the response
+    # must be checked first or the tool result is never scanned.
     if "gatewayResponse" in mcp:
         try:
             transformed = _mask_tree(mcp["gatewayResponse"], "OUTPUT")
@@ -123,6 +116,16 @@ def handler(event, context):
         return {
             "interceptorOutputVersion": _OUTPUT_VERSION,
             "mcp": {"transformedGatewayResponse": transformed},
+        }
+
+    if "gatewayRequest" in mcp:
+        try:
+            transformed = _mask_tree(mcp["gatewayRequest"], "INPUT")
+        except GuardrailBlocked as exc:
+            return _blocked_response("REQUEST", str(exc))
+        return {
+            "interceptorOutputVersion": _OUTPUT_VERSION,
+            "mcp": {"transformedGatewayRequest": transformed},
         }
 
     # Unknown interception payload — pass through unchanged.
