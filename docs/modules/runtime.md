@@ -25,13 +25,13 @@ and issuer come from the platform account's `deployment.federation` block.
 
 | Resource | Name | Notes |
 |---|---|---|
-| ECR repository | `{prefix}-{component}` | Scan on push, keep last 10 images, `empty_on_delete`, AES256 (not KMS — see Gotchas) |
+| ECR repository | `{prefix}-{component}` | Immutable tags, scan on push, keep last 10 images, `empty_on_delete`, AES256 (not KMS — see Gotchas) |
 | S3 source asset | — | Zip of `agent-code/` (all patterns share one build context; the Dockerfile copies `shared/`) |
-| CodeBuild project | `{prefix}-build-{component}` | ARM64, privileged, 30 min timeout; builds `-f <pattern>/Dockerfile`, pushes `<source-hash>` + `latest` tags |
+| CodeBuild project | `{prefix}-build-{component}` | ARM64, privileged, 30 min timeout; builds `-f <pattern>/Dockerfile`, pushes one `<source-hash>-<build-id>` tag and exports its digest. Its service role trusts only this project (`aws:SourceArn` + `aws:SourceAccount`) |
 | Build-trigger Lambda + custom resource | `{prefix}-build-trigger-{component}` | Starts a build **only when `SourceHash` changes** — unchanged source is a no-op on `cdk diff` |
 | Baseline guardrail (flag) | `{prefix}-{component}-guardrail` | `require_guardrails` only; same `control-library` artifact as the gateway egress filter |
 | Runtime IAM role | `{prefix}-{component}-runtime-role` | See Security notes |
-| `AWS::BedrockAgentCore::Runtime` | `{project}_{environment}_{component}` (underscores — AgentCore names reject hyphens) | Container URI pinned to the source-hash tag |
+| `AWS::BedrockAgentCore::Runtime` | `{project}_{environment}_{component}` (underscores — AgentCore names reject hyphens) | Container URI pinned to the digest the build exported (`repo@sha256:…`), never a tag |
 | SSM parameters | `/{project}/{environment}/runtimes/{component}/arn`, `.../id` | The published [platform interface](../PLATFORM_INTERFACE.md) |
 
 The source hash (`infra_utils/source_hash.py`) is a SHA-256 over the source
