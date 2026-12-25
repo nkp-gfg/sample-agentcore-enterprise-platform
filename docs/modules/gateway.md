@@ -21,7 +21,7 @@ JWT issuer).
 | Resource | Name | Notes |
 |---|---|---|
 | `AWS::BedrockAgentCore::Gateway` | `{prefix}-gateway` | `protocol_type=MCP` (versions `2025-03-26`, `2025-06-18`), `authorizer_type=CUSTOM_JWT`, `exception_level=DEBUG` |
-| Gateway IAM role | `{prefix}-gateway-role` | Assumed by `bedrock-agentcore.amazonaws.com` |
+| Gateway IAM role | `{prefix}-gateway-role` | Assumed by `bedrock-agentcore.amazonaws.com`, only for this gateway (`aws:SourceArn`) in this account (`aws:SourceAccount`) |
 | Tool Lambda (one per tool) | `{prefix}-tool-<name>` | Python 3.13, ARM64, 30 s timeout, shared execution role |
 | `AWS::BedrockAgentCore::GatewayTarget` (per tool) | `<name>` | `GATEWAY_IAM_ROLE` credentials, inline tool schema |
 | Web-search connector target (flag) | `web-search` | Built-in connector `web-search` — no Lambda, no API key |
@@ -64,8 +64,11 @@ present the platform M2M client's token).
 
 - **Inbound auth is `CUSTOM_JWT`, always** — there is no unauthenticated
   code path; the authorizer validates against the issuer's OIDC discovery URL.
-- **The gateway role is scoped by naming convention**: `lambda:InvokeFunction`
-  only on `{prefix}-tool-*`. With web search enabled it also gets
+- **The gateway role is bound to this gateway**: its trust policy requires
+  `aws:SourceAccount` = this account and `aws:SourceArn` = this gateway's ARN,
+  so no other gateway can be created with it. `lambda:InvokeFunction` is
+  granted only on the tool functions declared in `tool_configs` (no grant when
+  there are none). With web search enabled it also gets
   `bedrock-agentcore:InvokeGateway` (own account) and
   `bedrock-agentcore:InvokeWebSearch` on the service-owned ARN
   `arn:aws:bedrock-agentcore:<region>:aws:tool/web-search.v1` — the literal
