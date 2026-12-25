@@ -67,6 +67,14 @@ class ObservabilityStack(cdk.Stack):
     ):
         super().__init__(scope, id, **kwargs)
 
+        alarm_email = alarm_email.strip()
+        if enable_traceability and not alarm_email:
+            raise ValueError(
+                "enable_traceability needs alarm_email as its notification "
+                "target: SNS drops security alerts published to a topic with "
+                "no subscription."
+            )
+
         prefix = f"{project_name}-{environment}"
         retention_by_days = {
             30: logs.RetentionDays.ONE_MONTH,
@@ -568,6 +576,10 @@ class ObservabilityStack(cdk.Stack):
                 "SecurityAlerts",
                 topic_name=f"{prefix}-agentcore-security-alerts",
                 display_name="AgentCore security alerts",
+            )
+            # SNS mails a confirmation link; nothing flows until clicked.
+            self.alerts_topic.add_subscription(
+                subscriptions.EmailSubscription(alarm_email)
             )
             rule = events.Rule(
                 self,

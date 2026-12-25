@@ -167,7 +167,14 @@ enable_transaction_search = (
 # observability stack. alarm_email subscribes an inbox to the topic (SNS sends
 # a confirmation link); empty means the topic deploys without a subscription.
 enable_alarms = cfg("enable_alarms", "ENABLE_ALARMS", "false") == "true"
-alarm_email = cfg("alarm_email", "ALARM_EMAIL", "")
+alarm_email = cfg("alarm_email", "ALARM_EMAIL", "").strip()
+# The security-alerts topic delivers to alarm_email too; without it every
+# sensitive-API alert is published to a topic nobody is subscribed to.
+if enable_traceability and not alarm_email:
+    raise ValueError(
+        "security.traceability needs observability.alarm_email as its "
+        "notification target (ALARM_EMAIL / -c alarm_email=...)."
+    )
 log_retention_days = int(cfg("log_retention_days", "LOG_RETENTION_DAYS", "30"))
 # AWS Organizations ID (o-xxxx). Required when enable_resource_policies is on, so the
 # in-account-only resource policies can render their aws:PrincipalOrgID deny guard.
