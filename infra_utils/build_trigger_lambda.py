@@ -1,10 +1,28 @@
-"""Build trigger Lambda handler — starts CodeBuild and waits for completion."""
+"""Build trigger Lambda handler — starts CodeBuild and waits for completion.
+
+On success it returns the digest the build pushed (the IMAGE_DIGEST exported
+variable) as the ImageDigest attribute, which the runtime is pinned to.
+"""
+
 import json
+import re
 import time
 import urllib.request
+
 import boto3
 
 codebuild = boto3.client("codebuild")
+
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _image_digest(build):
+    for variable in build.get("exportedEnvironmentVariables") or []:
+        if variable.get("name") == "IMAGE_DIGEST":
+            value = variable.get("value") or ""
+            if _DIGEST.match(value):
+                return value
+    return None
 
 
 def handler(event, context):
@@ -28,26 +46,46 @@ def handler(event, context):
             resp = codebuild.batch_get_builds(ids=[build_id])
             status = resp["builds"][0]["buildStatus"]
             if status == "SUCCEEDED":
-                return _send(response_url, event, "SUCCESS", {"BuildId": build_id})
+                digest = _image_digest(resp["builds"][0])
+                if digest is None:
+                    return _send(
+                        response_url,
+                        event,
+                        "FAILED",
+                        {},
+                        f"Build {build_id} did not export a valid IMAGE_DIGEST",
+                    )
+                return _send(
+                    response_url,
+                    event,
+                    "SUCCESS",
+                    {"BuildId": build_id, "ImageDigest": digest},
+                )
             if status in ("FAILED", "FAULT", "STOPPED", "TIMED_OUT"):
                 return _send(response_url, event, "FAILED", {}, f"Build {status}")
 
         return _send(response_url, event, "FAILED", {}, "Build timed out")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — CloudFormation must always get a response
         return _send(response_url, event, "FAILED", {}, str(e))
 
 
 def _send(url, event, status, data, reason=""):
-    body = json.dumps({
-        "Status": status,
-        "Reason": reason or "See CloudWatch",
-        "PhysicalResourceId": event.get("PhysicalResourceId", event["LogicalResourceId"]),
-        "StackId": event["StackId"],
-        "RequestId": event["RequestId"],
-        "LogicalResourceId": event["LogicalResourceId"],
-        "Data": data,
-    }).encode()
+    body = json.dumps(
+        {
+            "Status": status,
+            "Reason": reason or "See CloudWatch",
+            "PhysicalResourceId": event.get(
+                "PhysicalResourceId", event["LogicalResourceId"]
+            ),
+            "StackId": event["StackId"],
+            "RequestId": event["RequestId"],
+            "LogicalResourceId": event["LogicalResourceId"],
+            "Data": data,
+        }
+    ).encode()
     if not url.startswith("https://"):
         raise ValueError(f"Response URL must use HTTPS scheme, got: {url[:20]}")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": ""}, method="PUT")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": ""}, method="PUT"
+    )
     urllib.request.urlopen(req)  # nosec B310 — URL validated above, CloudFormation pre-signed S3 URL

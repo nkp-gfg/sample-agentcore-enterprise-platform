@@ -6,7 +6,8 @@ Ports the proven pattern from sample-strands-agent-with-agentcore:
 Source hash tracking ensures:
   - Container rebuilds only when source code changes
   - Unchanged source produces no changes on `cdk diff`
-  - ECR images tagged with both `latest` and source hash
+  - Each build pushes one immutable `<source-hash>-<build-id>` tag, and the
+    runtime is pinned to the digest that build reports, never to a tag
 """
 
 import json
@@ -144,6 +145,9 @@ class RuntimeStack(cdk.Stack):
             # dependency tree, and this is the only automatic signal that a base
             # image or package has a known CVE (Checkov CKV_AWS_163).
             image_scan_on_push=True,
+            # The runtime runs whatever this repository serves, so a pushed tag
+            # must never be rewritten (Checkov CKV_AWS_51).
+            image_tag_mutability=ecr.TagMutability.IMMUTABLE,
             # NOT setting encryption=KMS here, deliberately. ECR encryption is
             # immutable, so changing it requires replacing the repository, and
             # CloudFormation refuses to replace a resource with an explicit
@@ -215,23 +219,40 @@ class RuntimeStack(cdk.Stack):
                     "commands": [
                         "cd source/",
                         docker_build_cmd,
-                        "docker tag $REPO_URI:$IMAGE_TAG $REPO_URI:latest",
                     ],
                 },
-                "post_build": {
-                    "commands": [
-                        "echo Pushing image to ECR...",
-                        "docker push $REPO_URI:$IMAGE_TAG",
-                        "docker push $REPO_URI:latest",
-                        "echo Build completed on `date`",
-                    ],
-                },
+                "post_build": {"commands": self._push_commands()},
             }
+
+        # The build role can push the image the runtime runs (and, in migration
+        # mode, read the registry login secret), so only this one project may
+        # assume it. The default CodeBuild trust lets any project in the account
+        # that is allowed to pass the role run as it. The ARN is built from the
+        # name rather than taken from the project to avoid a dependency cycle.
+        build_project_name = f"{prefix}-build-{component_name}"
+        build_role = iam.Role(
+            self,
+            "BuildServiceRole",
+            assumed_by=iam.ServicePrincipal(
+                "codebuild.amazonaws.com",
+                conditions={
+                    "StringEquals": {
+                        "aws:SourceAccount": self.account,
+                        "aws:SourceArn": self.format_arn(
+                            service="codebuild",
+                            resource="project",
+                            resource_name=build_project_name,
+                        ),
+                    }
+                },
+            ),
+        )
 
         build_project = codebuild.Project(
             self,
             "Build",
-            project_name=f"{prefix}-build-{component_name}",
+            project_name=build_project_name,
+            role=build_role,
             description=f"Build container for {component_name}",
             environment=codebuild.BuildEnvironment(
                 build_image=codebuild.LinuxArmBuildImage.AMAZON_LINUX_2_STANDARD_3_0,
@@ -242,6 +263,7 @@ class RuntimeStack(cdk.Stack):
             build_spec=codebuild.BuildSpec.from_object(
                 {
                     "version": "0.2",
+                    "env": {"exported-variables": ["IMAGE_DIGEST"]},
                     "phases": phases,
                 }
             ),
@@ -298,6 +320,11 @@ class RuntimeStack(cdk.Stack):
             {
                 "name": "REPO_URI",
                 "value": repo.repository_uri,
+                "type": "PLAINTEXT",
+            },
+            {
+                "name": "REPO_NAME",
+                "value": repo.repository_name,
                 "type": "PLAINTEXT",
             },
             {"name": "ACCOUNT_ID", "value": self.account, "type": "PLAINTEXT"},
@@ -442,12 +469,18 @@ class RuntimeStack(cdk.Stack):
         )
 
         # ── CfnRuntime ──
+        # Pinned to the digest this deploy's build pushed, so the runtime keeps
+        # running that exact image no matter what is pushed to the repository
+        # later.
+        image_uri = (
+            f"{repo.repository_uri}@{build_trigger.get_att_string('ImageDigest')}"
+        )
         runtime_props: dict = {
             "agent_runtime_name": rt_name,
             "role_arn": runtime_role.role_arn,
             "agent_runtime_artifact": {
                 "containerConfiguration": {
-                    "containerUri": f"{repo.repository_uri}:{image_tag}",
+                    "containerUri": image_uri,
                 },
             },
             "network_configuration": network_config,
@@ -501,7 +534,7 @@ class RuntimeStack(cdk.Stack):
         )
         cdk.CfnOutput(self, "RuntimeId", value=self._runtime.attr_agent_runtime_id)
         cdk.CfnOutput(self, "SourceHash", value=source_hash)
-        cdk.CfnOutput(self, "ImageUri", value=f"{repo.repository_uri}:{image_tag}")
+        cdk.CfnOutput(self, "ImageUri", value=image_uri)
 
     @staticmethod
     def _migration_build_phases(
@@ -594,20 +627,40 @@ class RuntimeStack(cdk.Stack):
                 '--build-arg CHILD_USER="$SOURCE_USER" '
                 "-f adapter/Dockerfile -t $REPO_URI:$IMAGE_TAG adapter/"
             ),
-            "docker tag $REPO_URI:$IMAGE_TAG $REPO_URI:latest",
         ]
         return {
             "pre_build": {"commands": pre_build},
             "build": {"commands": build},
-            "post_build": {
-                "commands": [
-                    "echo Pushing image to ECR...",
-                    "docker push $REPO_URI:$IMAGE_TAG",
-                    "docker push $REPO_URI:latest",
-                    "echo Build completed on `date`",
-                ],
-            },
+            "post_build": {"commands": RuntimeStack._push_commands()},
         }
+
+    @staticmethod
+    def _push_commands() -> list[str]:
+        """Push the built image under a tag unique to this build and export
+        its digest as IMAGE_DIGEST for the build trigger to hand to the runtime.
+
+        The repository's tags are immutable, so re-pushing the source-hash tag
+        (a retried deploy, or a tag left from before immutability) would be
+        refused; the build id suffix makes every push a new tag. The digest is
+        read back from ECR for that tag, which no later push can move.
+        """
+        return [
+            "echo Pushing image to ECR...",
+            'PUSH_TAG="$IMAGE_TAG-${CODEBUILD_BUILD_ID##*:}"',
+            'docker tag "$REPO_URI:$IMAGE_TAG" "$REPO_URI:$PUSH_TAG"',
+            'docker push "$REPO_URI:$PUSH_TAG"',
+            (
+                'IMAGE_DIGEST=$(aws ecr batch-get-image --repository-name "$REPO_NAME" '
+                '--image-ids imageTag="$PUSH_TAG" '
+                "--query 'images[0].imageId.imageDigest' --output text)"
+            ),
+            (
+                'echo "$IMAGE_DIGEST" | grep -Eq "^sha256:[0-9a-f]{64}$" || '
+                '{ echo "ERROR: no digest for $REPO_URI:$PUSH_TAG"; exit 1; }'
+            ),
+            'echo "Pushed $REPO_URI:$PUSH_TAG as $IMAGE_DIGEST"',
+            "echo Build completed on `date`",
+        ]
 
     @property
     def runtime_arn(self) -> str:
