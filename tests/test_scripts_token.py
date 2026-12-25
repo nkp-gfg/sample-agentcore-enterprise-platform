@@ -29,6 +29,7 @@ class FakeAwsClient:
             "auth/user-pool-id": "pool-123",
             "auth/m2m-client-id": "client-abc",
             "auth/m2m-client-secret-name": STUB_SECRET_NAME,
+            "auth/hosted-domain": "pub-3f9a.auth.eu-west-1.amazoncognito.com",
         }
         value = next(value for suffix, value in values.items() if Name.endswith(suffix))
         return {"Parameter": {"Value": value}}
@@ -60,8 +61,7 @@ def test_get_m2m_token_builds_url_and_basic_auth(monkeypatch):
     assert token == STUB_RESPONSE_VALUE
     req = captured["req"]
     assert (
-        req.full_url
-        == "https://myproj-prod-111122223333.auth.eu-west-1.amazoncognito.com/oauth2/token"
+        req.full_url == "https://pub-3f9a.auth.eu-west-1.amazoncognito.com/oauth2/token"
     )
     basic = f"client-abc:{STUB_CLIENT_CONFIG_VALUE}".encode()
     expected_auth = "Basic " + base64.b64encode(basic).decode()

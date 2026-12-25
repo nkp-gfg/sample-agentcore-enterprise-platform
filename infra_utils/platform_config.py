@@ -26,7 +26,7 @@ import os
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -702,7 +702,7 @@ class MigrationGate(BaseModel):
             raise ValueError(
                 "approved_at must include a UTC offset, for example +00:00"
             )
-        if self.approved_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        if self.approved_at > datetime.now(UTC) + timedelta(minutes=5):
             raise ValueError("approved_at cannot be in the future")
         assert self.expires_at is not None
         if self.expires_at.tzinfo is None:
@@ -732,9 +732,7 @@ class MigrationGate(BaseModel):
     @property
     def blockers(self) -> list[str]:
         blockers = self._missing_fields()
-        if self.expires_at is not None and self.expires_at <= datetime.now(
-            timezone.utc
-        ):
+        if self.expires_at is not None and self.expires_at <= datetime.now(UTC):
             blockers.append("approval expired")
         return blockers
 
@@ -2643,7 +2641,7 @@ def migration_plan(config: PlatformConfig, account: str = "") -> list[str]:
     return lines
 
 
-def sign_in_lines(config: PlatformConfig, account: str = "") -> list[str]:
+def sign_in_lines(config: PlatformConfig) -> list[str]:
     """The Design read-back for identity: who issues tokens, and what the
     customer must register on the IdP side BEFORE build — the redirect URI in
     brokered mode was derived by hand (and once for the wrong account) until
@@ -2661,14 +2659,16 @@ def sign_in_lines(config: PlatformConfig, account: str = "") -> list[str]:
                 "request v2 access tokens (deploy.sh verify checks both)"
             ),
         ]
-    acct = account or "<account-id>"
-    redirect = (
-        f"https://{config.project}-{config.environment}-{acct}.auth."
-        f"{config.region}.amazoncognito.com/oauth2/idpresponse"
-    )
+    # The hosted-domain prefix is only fixed when CloudFormation creates the
+    # auth stack, so the plan names where to read it rather than a hostname.
+    parameter = f"/{config.project}/{config.environment}/auth/hosted-domain"
     return [
         f"  Sign-in: {ident.idp} via Cognito (brokered)",
-        f"    register this redirect URI on the IdP app: {redirect}",
+        (
+            "    register this redirect URI on the IdP app: "
+            "https://<hosted-domain>/oauth2/idpresponse"
+        ),
+        f"    <hosted-domain> is SSM {parameter} once the auth stack is deployed",
     ]
 
 
@@ -2694,7 +2694,7 @@ def design_plan(config: PlatformConfig, account: str = "") -> list[str]:
         f"  Topology: {dep.strategy}"
         + (f", this account is the {role} side" if role else "")
         + (f" (account {account})" if account else ""),
-        *sign_in_lines(config, account),
+        *sign_in_lines(config),
         f"  Agent pattern: {config.agents.pattern}"
         + (f", model {config.agents.model_id}" if config.agents.model_id else "")
         + (" (allow-listed)" if config.agents.allowed_models else "")
