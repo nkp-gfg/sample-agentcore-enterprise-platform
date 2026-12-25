@@ -9,6 +9,7 @@ Implements Requirement 12: Observability Integration
 """
 
 import json
+from pathlib import Path
 
 import aws_cdk as cdk
 from aws_cdk import (
@@ -27,6 +28,9 @@ from aws_cdk import (
     aws_iam as iam,
 )
 from aws_cdk import (
+    aws_lambda as lambda_,
+)
+from aws_cdk import (
     aws_logs as logs,
 )
 from aws_cdk import (
@@ -35,13 +39,9 @@ from aws_cdk import (
 from aws_cdk import (
     aws_sns_subscriptions as subscriptions,
 )
-from aws_cdk import (
-    custom_resources as cr,
-)
 from constructs import Construct
 
 from infra_utils.transaction_search import (
-    TRACE_DESTINATION,
     transaction_search_caller_statements,
     xray_logs_resource_policy,
 )
@@ -97,40 +97,43 @@ class ObservabilityStack(cdk.Stack):
                 ),
             )
 
-            self.trace_destination = cr.AwsCustomResource(
+            # A dedicated handler, not AwsCustomResource: that provider runs
+            # whatever SDK call the invoke event names, and anyone in the
+            # account with lambda:InvokeFunction on it could use this role.
+            # This one only ever sets the destination to CloudWatchLogs, and
+            # does nothing on Delete (see the caveat above). It ignores
+            # InvalidRequestException, which the API returns when the
+            # destination is already set — check_observability.py check 1
+            # (run in MODULE_VERIFY[9]) is the backstop for a failed set.
+            trace_destination_fn = lambda_.Function(
                 self,
-                "TraceSegmentDestination",
-                # No onDelete: see the caveat above.
-                on_update=cr.AwsSdkCall(
-                    service="XRay",
-                    action="updateTraceSegmentDestination",
-                    parameters={"Destination": TRACE_DESTINATION},
-                    physical_resource_id=cr.PhysicalResourceId.of(
-                        f"{prefix}-trace-destination"
-                    ),
-                    # The API refuses a no-op with InvalidRequestException
-                    # ("The destination is already set to CloudWatchLogs") —
-                    # hit live deploying into an account that already had
-                    # Transaction Search on. Ignoring the CODE is broader than
-                    # the message (the SDK matcher only sees codes), so a
-                    # genuinely failed set could slip through here —
-                    # check_observability.py check 1 (GetTraceSegmentDestination
-                    # is CloudWatchLogs and ACTIVE) is the backstop, and it runs
-                    # in MODULE_VERIFY[9].
-                    ignore_error_codes_matching="InvalidRequestException",
+                "TraceSegmentDestinationHandler",
+                runtime=lambda_.Runtime.NODEJS_22_X,
+                handler="index.handler",
+                code=lambda_.Code.from_asset(
+                    str(
+                        Path(__file__).resolve().parents[1]
+                        / "infra_utils"
+                        / "trace_destination"
+                    )
                 ),
-                # UpdateTraceSegmentDestination also provisions the span log
-                # groups and starts Application Signals discovery, so the caller
-                # needs more than the two xray actions. Full set in infra_utils.
-                policy=cr.AwsCustomResourcePolicy.from_statements(
-                    [
-                        iam.PolicyStatement.from_json(statement)
-                        for statement in transaction_search_caller_statements(
-                            self.partition
-                        )
-                    ]
-                ),
-                install_latest_aws_sdk=False,
+                timeout=cdk.Duration.minutes(1),
+                environment={
+                    "PHYSICAL_RESOURCE_ID": f"{prefix}-trace-destination",
+                },
+            )
+            # UpdateTraceSegmentDestination also provisions the span log
+            # groups and starts Application Signals discovery, so the caller
+            # needs more than the xray action. Full set in infra_utils.
+            for statement in transaction_search_caller_statements(self.partition):
+                trace_destination_fn.add_to_role_policy(
+                    iam.PolicyStatement.from_json(statement)
+                )
+            self.trace_destination = cdk.CustomResource(
+                self,
+                "TraceSegmentDestinationConfig",
+                service_token=trace_destination_fn.function_arn,
+                resource_type="Custom::AWS",
             )
 
         for resource_name, resource_arn in (monitored_resources or {}).items():
