@@ -202,7 +202,7 @@ They constrain what admins can create/update (control plane), enforced via
 | `enforce-approved-idp` | `DiscoveryUrl` | JWT gateways must use an approved IdP |
 | `restrict-protocol` | `ProtocolType` | Restrict explicitly-set protocols to `MCP` (an omitted protocol falls back to the service default, unconstrained) |
 | `targets-require-private-endpoint` | `PrivateEndpointType` | Targets must use a private endpoint (private egress) |
-| `targets-restrict-credential-provider` | `CredentialProviderType` | Deny `API_KEY` / `JWT_PASSTHROUGH` |
+| `targets-restrict-credential-provider` | `CredentialProviderType` | Allow-list `GATEWAY_IAM_ROLE` / `OAUTH` / `JWT_SVID` (denies `API_KEY`, `JWT_PASSTHROUGH`, `CALLER_IAM_CREDENTIALS`) |
 | `targets-restrict-type` | `McpTargetConfigurationType` | Allow-list target types (lambda, mcpServer) |
 
 **They deploy as one policy, not eight.** Organizations allows only 5 SCPs per target (4 usable
