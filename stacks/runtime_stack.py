@@ -42,6 +42,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra_utils.agentcore_trust import agentcore_principal_for
 from infra_utils.jwt_authorizer import custom_jwt_authorizer
 from infra_utils.platform_config import allowed_model_resources
 from infra_utils.policy_loader import load_control
@@ -366,7 +367,7 @@ class RuntimeStack(cdk.Stack):
         runtime_role = iam.Role(
             self,
             "RuntimeRole",
-            assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+            assumed_by=agentcore_principal_for(self, "runtime", rt_name),
             role_name=f"{prefix}-{component_name}-runtime-role",
         )
         self._attach_runtime_permissions(

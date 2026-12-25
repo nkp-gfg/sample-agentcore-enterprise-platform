@@ -21,7 +21,7 @@ JWT issuer).
 | Resource | Name | Notes |
 |---|---|---|
 | `AWS::BedrockAgentCore::Gateway` | `{prefix}-gateway` | `protocol_type=MCP` (versions `2025-03-26`, `2025-06-18`), `authorizer_type=CUSTOM_JWT`, `exception_level=DEBUG` |
-| Gateway IAM role | `{prefix}-gateway-role` | Assumed by `bedrock-agentcore.amazonaws.com` |
+| Gateway IAM role | `{prefix}-gateway-role` | Assumed by `bedrock-agentcore.amazonaws.com` only for this gateway (`aws:SourceAccount` + `aws:SourceArn` on `gateway/{prefix}-gateway-??????????`) |
 | Tool Lambda (one per tool) | `{prefix}-tool-<name>` | Python 3.13, ARM64, 30 s timeout, shared execution role |
 | `AWS::BedrockAgentCore::GatewayTarget` (per tool) | `<name>` | `GATEWAY_IAM_ROLE` credentials, inline tool schema |
 | Web-search connector target (flag) | `web-search` | Built-in connector `web-search` — no Lambda, no API key |

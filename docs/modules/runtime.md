@@ -86,7 +86,14 @@ Outputs: `RuntimeArn` (exported as `{prefix}-{component}-runtime-arn`),
 ## Security notes
 
 The runtime role is what a compromised agent inherits, so everything that
-can be scoped is scoped (each wildcard in the code says why it exists):
+can be scoped is scoped (each wildcard in the code says why it exists).
+
+**Trust policy**: `bedrock-agentcore.amazonaws.com` may assume the role only
+with `aws:SourceAccount` = this account and `aws:SourceArn` matching
+`runtime/{runtime_name}-??????????` in this region
+(`infra_utils/agentcore_trust.py`). `CreateAgentRuntime` accepts any role
+ARN, so without that a runtime someone else creates could run as this role.
+
 
 | Statement | Scope |
 |---|---|

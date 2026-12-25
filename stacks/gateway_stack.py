@@ -18,6 +18,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra_utils.agentcore_trust import agentcore_principal_for
 from infra_utils.jwt_authorizer import custom_jwt_authorizer
 from infra_utils.policy_loader import load_control, load_control_text
 
@@ -51,7 +52,7 @@ class GatewayStack(cdk.Stack):
         gw_role = iam.Role(
             self,
             "GatewayRole",
-            assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+            assumed_by=agentcore_principal_for(self, "gateway", gw_name),
             role_name=f"{prefix}-gateway-role",
         )
         gw_role.add_to_policy(
