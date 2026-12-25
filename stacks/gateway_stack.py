@@ -47,43 +47,11 @@ class GatewayStack(cdk.Stack):
         prefix = f"{project_name}-{environment}"
         gw_name = f"{project_name}-{environment}-gateway"
 
-        # Gateway IAM role
-        gw_role = iam.Role(
-            self,
-            "GatewayRole",
-            assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
-            role_name=f"{prefix}-gateway-role",
-        )
-        gw_role.add_to_policy(
-            iam.PolicyStatement(
-                actions=["lambda:InvokeFunction"],
-                resources=[
-                    f"arn:aws:lambda:{self.region}:{self.account}:function:{prefix}-tool-*"
-                ],
-            )
-        )
-        if enable_web_search:
-            # The Web Search built-in connector authorizes per request against a
-            # service-owned tool ARN (account id is literally "aws"). Both actions
-            # are documented requirements for the gateway service role.
-            gw_role.add_to_policy(
-                iam.PolicyStatement(
-                    sid="InvokeGateway",
-                    actions=["bedrock-agentcore:InvokeGateway"],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:gateway/*"
-                    ],
-                )
-            )
-            gw_role.add_to_policy(
-                iam.PolicyStatement(
-                    sid="InvokeWebSearch",
-                    actions=["bedrock-agentcore:InvokeWebSearch"],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:aws:tool/web-search.v1"
-                    ],
-                )
-            )
+        # The gateway role's trust policy is pinned to the gateway's ARN, so the gateway
+        # receives the role ARN as a plain string rather than a reference to the role,
+        # which would form a dependency cycle. The role itself is created further down.
+        gw_role_name = f"{prefix}-gateway-role"
+        gw_role_arn = f"arn:aws:iam::{self.account}:role/{gw_role_name}"
 
         # ── Optional: egress Lambda interceptor + Bedrock Guardrail (control-library) ──
         # Applies a Bedrock Guardrail to Gateway REQUEST/RESPONSE for PII masking and
@@ -198,7 +166,7 @@ class GatewayStack(cdk.Stack):
         # Gateway
         gateway_props = {
             "name": gw_name,
-            "role_arn": gw_role.role_arn,
+            "role_arn": gw_role_arn,
             "authorizer_type": "CUSTOM_JWT",
             "protocol_type": "MCP",
             "authorizer_configuration": custom_jwt_authorizer(
@@ -214,13 +182,51 @@ class GatewayStack(cdk.Stack):
             gateway_props["exception_level"] = "DEBUG"
         if kms_key_arn:
             gateway_props["kms_key_arn"] = kms_key_arn
+        self._gateway = agentcore.CfnGateway(self, "Gateway", **gateway_props)
+
+        # Gateway IAM role: only this gateway, acting for this account, may assume it.
+        gw_role = iam.Role(
+            self,
+            "GatewayRole",
+            assumed_by=iam.ServicePrincipal(
+                "bedrock-agentcore.amazonaws.com"
+            ).with_conditions(
+                {
+                    "StringEquals": {"aws:SourceAccount": self.account},
+                    "ArnEquals": {"aws:SourceArn": self._gateway.attr_gateway_arn},
+                }
+            ),
+            role_name=gw_role_name,
+        )
+        if kms_key_arn:
             gw_role.add_to_policy(
                 iam.PolicyStatement(
                     actions=["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"],
                     resources=[kms_key_arn],
                 )
             )
-        self._gateway = agentcore.CfnGateway(self, "Gateway", **gateway_props)
+        if enable_web_search:
+            # The Web Search built-in connector authorizes per request against a
+            # service-owned tool ARN (account id is literally "aws"). Both actions
+            # are documented requirements for the gateway service role.
+            gw_role.add_to_policy(
+                iam.PolicyStatement(
+                    sid="InvokeGateway",
+                    actions=["bedrock-agentcore:InvokeGateway"],
+                    resources=[
+                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:gateway/*"
+                    ],
+                )
+            )
+            gw_role.add_to_policy(
+                iam.PolicyStatement(
+                    sid="InvokeWebSearch",
+                    actions=["bedrock-agentcore:InvokeWebSearch"],
+                    resources=[
+                        f"arn:aws:bedrock-agentcore:{self.region}:aws:tool/web-search.v1"
+                    ],
+                )
+            )
 
         # Allow the Gateway to invoke the interceptor Lambda (after gateway ARN is known).
         if self._interceptor_fn is not None:
@@ -243,6 +249,7 @@ class GatewayStack(cdk.Stack):
         )
 
         # Deploy Lambda tools and register as gateway targets
+        tool_function_arns: list[str] = []
         for tool_name, config in (tool_configs or {}).items():
             fn = _lambda.Function(
                 self,
@@ -285,6 +292,16 @@ class GatewayStack(cdk.Stack):
                     },
                 },
             )
+            target.node.add_dependency(gw_role)
+            tool_function_arns.append(fn.function_arn)
+
+        if tool_function_arns:
+            gw_role.add_to_policy(
+                iam.PolicyStatement(
+                    actions=["lambda:InvokeFunction"],
+                    resources=tool_function_arns,
+                )
+            )
 
         # Web Search built-in connector target: Amazon-operated search index
         # exposed as a standard MCP tool. No Lambda, no API key, and queries
@@ -301,6 +318,7 @@ class GatewayStack(cdk.Stack):
                 ],
                 target_configuration={"mcp": {}},
             )
+            web_search.node.add_dependency(gw_role)
             # Same override trick as the Lambda targets: the L1 property mapping
             # predates the connector target type, so set it directly. No version
             # pin — the connector's default version tracks Amazon's improvements
