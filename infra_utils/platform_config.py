@@ -1461,6 +1461,17 @@ class PlatformConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _traceability_needs_a_notification_target(self) -> PlatformConfig:
+        # The security-alerts topic subscribes observability.alarm_email; with
+        # no address SNS drops every alert on sensitive AgentCore API calls.
+        if self.security.traceability and not self.observability.alarm_email:
+            raise ValueError(
+                "security.traceability needs observability.alarm_email as its "
+                "notification target: security alerts are delivered to that inbox"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _migration_needs_the_vpc(self) -> PlatformConfig:
         # Validation rather than a new expected_stacks() branch: networking is
         # already in the footprint whenever security.networking is true, so

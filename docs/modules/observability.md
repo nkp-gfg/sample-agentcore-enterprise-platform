@@ -27,7 +27,7 @@ them.
 | SNS topic `{prefix}-platform-alarms` | `alarms` | Alarm + OK actions for every alarm; optional email subscription |
 | CloudWatch alarms (per resource, below) | `alarms` | All treat missing data as `NOT_BREACHING` |
 | CloudWatch dashboard `{prefix}-platform` | `alarms` | Traffic, errors, latency per resource + account-level Bedrock widgets |
-| SNS topic `{prefix}-agentcore-security-alerts` + EventBridge rule | `traceability` | Fires on sensitive AgentCore config-change API calls (`CreateGateway`, `DeleteMemory`, `PutResourcePolicy`, …) via CloudTrail |
+| SNS topic `{prefix}-agentcore-security-alerts` + EventBridge rule | `traceability` | Fires on sensitive AgentCore config-change API calls (`CreateGateway`, `DeleteMemory`, `PutResourcePolicy`, …) via CloudTrail; `alarm_email` is subscribed |
 
 ## Metric namespaces and dimensions
 
@@ -54,8 +54,8 @@ The runtime `Name` dimension mirrors `RuntimeStack`'s name derivation
 |---|---|---|---|
 | `observability.transaction_search` | `ENABLE_TRANSACTION_SEARCH` / `enable_transaction_search` | `true` | Account/region trace destination + span resource policy. Turn **off** where a platform team owns tracing centrally |
 | `observability.alarms` | `ENABLE_ALARMS` / `enable_alarms` | `false` | SNS ops topic + alarms + dashboard |
-| `observability.alarm_email` | `ALARM_EMAIL` / `alarm_email` | empty | Email subscription on the ops topic; empty means the topic deploys unsubscribed. Placeholder addresses are rejected at validation |
-| `security.traceability` | `ENABLE_TRACEABILITY` / `enable_traceability` | `false` | Security-alerts topic + EventBridge rule. The validator requires `security.cloudtrail_alerting` with it — without a trail the rule silently never fires |
+| `observability.alarm_email` | `ALARM_EMAIL` / `alarm_email` | empty | Email subscription on the ops topic and, with traceability, the security-alerts topic. Required by `security.traceability`; otherwise empty means the ops topic deploys unsubscribed. Placeholder addresses are rejected at validation |
+| `security.traceability` | `ENABLE_TRACEABILITY` / `enable_traceability` | `false` | Security-alerts topic + EventBridge rule. The validator requires `security.cloudtrail_alerting` with it — without a trail the rule silently never fires — and synthesis requires `observability.alarm_email`, the inbox the alerts are delivered to |
 
 ## Interfaces
 

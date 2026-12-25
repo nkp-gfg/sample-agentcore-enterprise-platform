@@ -282,7 +282,8 @@ export CDK_DEFAULT_ACCOUNT=111122223333 CDK_DEFAULT_REGION=us-east-1
 
 # Flag ON → SNS topic + EventBridge rule on sensitive AgentCore events
 rm -rf cdk.out
-cdk synth agentcore-workshop-dev-observability -c enable_traceability=true 2>/dev/null \
+cdk synth agentcore-workshop-dev-observability -c enable_traceability=true \
+  -c alarm_email=ops@corp.internal 2>/dev/null \
   | grep -cE 'AWS::SNS::Topic|AWS::Events::Rule'          # → 3 (topic, topic policy, rule)
 
 # Flag OFF → none
