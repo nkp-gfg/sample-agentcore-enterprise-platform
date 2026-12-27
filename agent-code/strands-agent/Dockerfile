@@ -4,9 +4,12 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
 
+# Both files are hash-locked (generated from the matching .in files); pip
+# refuses any artifact or dependency they do not list.
+COPY strands-agent/build-requirements.txt build-requirements.txt
 COPY strands-agent/requirements.txt requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir aws-opentelemetry-distro==0.16.0
+RUN pip install --no-cache-dir --require-hashes --no-deps -r build-requirements.txt && \
+    pip install --no-cache-dir --require-hashes --no-build-isolation -r requirements.txt
 
 COPY shared/ shared/
 

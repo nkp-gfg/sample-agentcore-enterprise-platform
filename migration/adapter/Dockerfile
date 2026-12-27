@@ -35,7 +35,7 @@ RUN if ! command -v python3 >/dev/null 2>&1 || ! python3 -m pip --version >/dev/
         fi; \
     fi
 
-# Same floor the agent patterns pin (agent-code/strands-agent/requirements.txt).
+# Same floor the agent patterns pin (agent-code/strands-agent/requirements.in).
 # --break-system-packages: Debian/Ubuntu-based source images mark the system
 # python externally managed (PEP 668); pip<23 ignores the unknown flag path via
 # fallback, so try with it first and retry without.

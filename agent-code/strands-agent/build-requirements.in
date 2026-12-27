@@ -1,0 +1,4 @@
+# Build backend for the sdist-only packages in requirements.txt (halo). The
+# Dockerfile installs this hash-locked set first and builds with
+# --no-build-isolation, so pip never fetches an unpinned build backend.
+setuptools
