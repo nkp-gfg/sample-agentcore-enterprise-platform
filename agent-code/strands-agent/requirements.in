@@ -1,0 +1,9 @@
+# Strands agent dependencies: the direct requirements of the image.
+# requirements.txt is the hash-locked set the Dockerfile installs; regenerate it
+# after editing this file (see the command at the top of requirements.txt).
+strands-agents>=1.52.0
+strands-agents-builder>=0.1.10
+bedrock-agentcore>=1.21.0
+mcp==1.29.0
+PyJWT[crypto]>=2.13.0
+aws-opentelemetry-distro==0.16.0
