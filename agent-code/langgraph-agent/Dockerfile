@@ -11,10 +11,11 @@ ENV DOCKER_CONTAINER=1 \
     OTEL_PYTHON_LOG_CORRELATION=true \
     PYTHONUNBUFFERED=1
 
-# Copy and install agent-specific requirements first
+# Copy and install agent-specific requirements first. requirements.txt is a
+# hash-locked closure compiled from requirements.in; --only-binary keeps pip
+# from running any sdist build backend, whose build deps are not hash-checked.
 COPY langgraph-agent/requirements.txt requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir aws-opentelemetry-distro==0.16.0 "requests>=2.31.0"
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt
 
 # Create non-root user
 RUN useradd -m -u 1000 bedrock_agentcore
