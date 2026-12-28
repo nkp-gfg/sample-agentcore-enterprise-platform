@@ -53,10 +53,11 @@ CONFIGS=(presets/*.yaml)
 # AZ context covers every account id a preset names, not just the default.
 preset_accounts() {
     "$PY" - "$@" <<'PYEOF'
-import sys, yaml
+import sys
+from infra_utils.safe_yaml import load_yaml_file
 seen = []
 for f in sys.argv[1:]:
-    dep = (yaml.safe_load(open(f)) or {}).get("deployment") or {}
+    dep = (load_yaml_file(f) or {}).get("deployment") or {}
     for a in [dep.get("platform_account", ""), *(dep.get("workload_accounts") or [])]:
         if a and a not in seen:
             seen.append(a)
@@ -77,8 +78,9 @@ PYEOF
 # preset is checked once per side; every other preset once, from the default.
 sides_of() {
     "$PY" - "$1" <<'PYEOF'
-import sys, yaml
-dep = (yaml.safe_load(open(sys.argv[1])) or {}).get("deployment") or {}
+import sys
+from infra_utils.safe_yaml import load_yaml_file
+dep = (load_yaml_file(sys.argv[1]) or {}).get("deployment") or {}
 if dep.get("strategy") == "federated":
     print(" ".join([dep.get("platform_account", ""), *(dep.get("workload_accounts") or [])]))
 PYEOF
