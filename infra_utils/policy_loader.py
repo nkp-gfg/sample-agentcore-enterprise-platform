@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import yaml
+    from infra_utils.safe_yaml import load_yaml_file
 except ImportError as exc:  # pragma: no cover - surfaced clearly at runtime
     raise ImportError(
         "policy_loader requires PyYAML to read control-library/catalog.yaml. "
@@ -50,7 +50,7 @@ def load_catalog(library_root: str | Path | None = None) -> dict[str, Any]:
     catalog_path = root / "catalog.yaml"
     if not catalog_path.is_file():
         raise FileNotFoundError(f"catalog.yaml not found in {root}")
-    return yaml.safe_load(catalog_path.read_text()) or {}
+    return load_yaml_file(catalog_path) or {}
 
 
 def _find_control(catalog: dict[str, Any], control_id: str) -> dict[str, Any]:
