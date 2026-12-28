@@ -64,8 +64,9 @@ present the platform M2M client's token).
 
 - **Inbound auth is `CUSTOM_JWT`, always** — there is no unauthenticated
   code path; the authorizer validates against the issuer's OIDC discovery URL.
-- **The gateway role is scoped by naming convention**: `lambda:InvokeFunction`
-  only on `{prefix}-tool-*`. With web search enabled it also gets
+- **The gateway role is scoped to the registered tools**: `lambda:InvokeFunction`
+  only on the exact ARN of each function in `tool_configs`, added as each tool
+  is deployed. With web search enabled it also gets
   `bedrock-agentcore:InvokeGateway` (own account) and
   `bedrock-agentcore:InvokeWebSearch` on the service-owned ARN
   `arn:aws:bedrock-agentcore:<region>:aws:tool/web-search.v1` — the literal
