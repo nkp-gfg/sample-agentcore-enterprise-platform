@@ -54,14 +54,6 @@ class GatewayStack(cdk.Stack):
             assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
             role_name=f"{prefix}-gateway-role",
         )
-        gw_role.add_to_policy(
-            iam.PolicyStatement(
-                actions=["lambda:InvokeFunction"],
-                resources=[
-                    f"arn:aws:lambda:{self.region}:{self.account}:function:{prefix}-tool-*"
-                ],
-            )
-        )
         if enable_web_search:
             # The Web Search built-in connector authorizes per request against a
             # service-owned tool ARN (account id is literally "aws"). Both actions
@@ -260,6 +252,14 @@ class GatewayStack(cdk.Stack):
                 f"AgentCoreInvoke-{tool_name}",
                 principal=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
                 source_arn=self._gateway.attr_gateway_arn,
+            )
+            # Exact ARN only: a name-prefix wildcard would let anyone who can create a
+            # matching function and register it as a target receive tool arguments.
+            gw_role.add_to_policy(
+                iam.PolicyStatement(
+                    actions=["lambda:InvokeFunction"],
+                    resources=[fn.function_arn],
+                )
             )
 
             target = agentcore.CfnGatewayTarget(
