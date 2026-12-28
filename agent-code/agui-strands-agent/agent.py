@@ -35,7 +35,7 @@ MODEL_ID = os.environ.get("MODEL_ID", DEFAULT_MODEL_ID)
 _GUARDRAIL_KWARGS = (
     {
         "guardrail_id": os.environ["GUARDRAIL_ID"],
-        "guardrail_version": os.environ.get("GUARDRAIL_VERSION", "DRAFT"),
+        "guardrail_version": os.environ["GUARDRAIL_VERSION"],
     }
     if os.environ.get("GUARDRAIL_ID")
     else {}

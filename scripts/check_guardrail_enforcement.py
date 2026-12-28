@@ -7,8 +7,12 @@ invoke, no model call:
   1. bedrock:InvokeModel with NO bedrock:GuardrailIdentifier in the request
      context must come back denied: the DenyUngovernedInference statement's
      Null condition matches exactly when the key is absent.
-  2. The same call WITH a guardrail identifier must come back allowed: the
-     deny steps aside and the BedrockModels allow applies.
+  2. The same call naming the baseline guardrail's DRAFT (the bare guardrail
+     ARN, which UpdateGuardrail rewrites in place) must come back denied by
+     DenyUnpublishedGuardrail.
+  3. The same call naming the published version the runtime is configured
+     with (GUARDRAIL_ID / GUARDRAIL_VERSION) must come back allowed: the
+     denies step aside and the BedrockModels allow applies.
 
 Exit code 0 = the role enforces what security.require_guardrails promises.
 Run it after the runtime stacks are deployed with the flag on.
@@ -86,6 +90,37 @@ def simulate(role_arn: str, context_entries: list[dict]) -> str:
     return result["EvaluationResults"][0]["EvalDecision"]
 
 
+def guardrail_context(identifier: str) -> list[dict]:
+    return [
+        {
+            "ContextKeyName": "bedrock:GuardrailIdentifier",
+            "ContextKeyValues": [identifier],
+            "ContextKeyType": "string",
+        }
+    ]
+
+
+def runtime_guardrail(project: str, environment: str) -> tuple[str, str]:
+    """GUARDRAIL_ID and GUARDRAIL_VERSION from the deployed orchestrator runtime."""
+    ssm = boto3.client("ssm", region_name=REGION)
+    runtime_id = ssm.get_parameter(
+        Name=f"/{project}/{environment}/runtimes/orchestrator/id"
+    )["Parameter"]["Value"]
+    control = boto3.client("bedrock-agentcore-control", region_name=REGION)
+    env = control.get_agent_runtime(agentRuntimeId=runtime_id).get(
+        "environmentVariables", {}
+    )
+    guardrail_id = env.get("GUARDRAIL_ID", "")
+    version = env.get("GUARDRAIL_VERSION", "")
+    if not guardrail_id or not version.isdigit():
+        fail(
+            "the orchestrator runtime is not pinned to a published guardrail "
+            f"version (GUARDRAIL_ID={guardrail_id!r}, GUARDRAIL_VERSION={version!r}). "
+            "Redeploy the runtime stack with require_guardrails=true."
+        )
+    return guardrail_id, version
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Verify the runtime role denies inference without a guardrail"
@@ -112,25 +147,27 @@ def main() -> None:
         )
     print(f"PASS: inference without a guardrail is denied ({decision})")
 
-    decision = simulate(
-        role_arn,
-        [
-            {
-                "ContextKeyName": "bedrock:GuardrailIdentifier",
-                "ContextKeyValues": [
-                    f"arn:aws:bedrock:{REGION}:123456789012:guardrail/gr-check"
-                ],
-                "ContextKeyType": "string",
-            }
-        ],
-    )
+    guardrail_id, version = runtime_guardrail(project, environment)
+    account = role_arn.split(":")[4]
+    guardrail_arn = f"arn:aws:bedrock:{REGION}:{account}:guardrail/{guardrail_id}"
+
+    decision = simulate(role_arn, guardrail_context(guardrail_arn))
+    if decision == "allowed":
+        fail(
+            "InvokeModel with the guardrail's DRAFT came back allowed — the "
+            "DenyUnpublishedGuardrail statement is missing, so an UpdateGuardrail "
+            "edit changes what every agent call is evaluated against."
+        )
+    print(f"PASS: inference with the guardrail DRAFT is denied ({decision})")
+
+    decision = simulate(role_arn, guardrail_context(f"{guardrail_arn}:{version}"))
     if decision != "allowed":
         fail(
-            f"InvokeModel WITH a guardrail came back {decision} — the deny is "
-            "over-matching (or the BedrockModels allow is gone), which bricks "
-            "every agent instead of governing them."
+            f"InvokeModel WITH guardrail version {version} came back {decision} — "
+            "the deny is over-matching (or the BedrockModels allow is gone), which "
+            "bricks every agent instead of governing them."
         )
-    print("PASS: inference with a guardrail is allowed")
+    print(f"PASS: inference with published guardrail version {version} is allowed")
     print("OK: the runtime role enforces guardrailed-only inference")
 
 

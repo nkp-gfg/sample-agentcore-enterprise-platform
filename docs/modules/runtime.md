@@ -74,7 +74,7 @@ Environment variables injected into the containers (stack-provided first,
 | Variable | Runtimes | Source |
 |---|---|---|
 | `PROJECT_NAME`, `ENVIRONMENT`, `COMPONENT_NAME`, `AWS_REGION_NAME`, `SOURCE_HASH` | all | stack |
-| `GUARDRAIL_ID`, `GUARDRAIL_VERSION` | all, only with `require_guardrails` | the baseline guardrail |
+| `GUARDRAIL_ID`, `GUARDRAIL_VERSION` | all, only with `require_guardrails` | the baseline guardrail and its published `AWS::Bedrock::GuardrailVersion` (never `DRAFT`; the runtime role denies inference on any other guardrail or version) |
 | `GATEWAY_URL`, `GATEWAY_CREDENTIAL_PROVIDER_NAME` | orchestrator, research-agent | gateway + identity stacks |
 | `MEMORY_ID`, `USE_LONG_TERM_MEMORY`, `LTM_TOP_K`, `LTM_RELEVANCE_SCORE`, `STACK_NAME` | orchestrator | memory stack / config |
 | `COGNITO_ISSUER_URL`, `COGNITO_ALLOWED_CLIENTS` | orchestrator | `agent-code/shared/auth.py` verifies the caller's JWT against the issuer's JWKS itself, instead of trusting that the runtime authorizer ran |
