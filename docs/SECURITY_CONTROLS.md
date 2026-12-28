@@ -197,7 +197,7 @@ They constrain what admins can create/update (control plane), enforced via
 | SCP | Condition key | Effect |
 |---|---|---|
 | `require-cmk` | `KmsKeyArn` | Gateway must use a (approved) CMK |
-| `deny-no-auth` | `GatewayAuthorizerType` | Block `NONE` (no unauthenticated gateways) |
+| `deny-no-auth` | `GatewayAuthorizerType` | Block `NONE` and `AUTHENTICATE_ONLY` (every authorizer that skips caller authorization); only `AWS_IAM` / `CUSTOM_JWT` allowed |
 | `require-policy-engine` | `PolicyEngineArn` / `PolicyEngineMode` | Require a Cedar policy engine in `ENFORCE` |
 | `enforce-approved-idp` | `DiscoveryUrl` | JWT gateways must use an approved IdP |
 | `restrict-protocol` | `ProtocolType` | Restrict explicitly-set protocols to `MCP` (an omitted protocol falls back to the service default, unconstrained) |
