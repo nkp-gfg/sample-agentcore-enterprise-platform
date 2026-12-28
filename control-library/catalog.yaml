@@ -230,6 +230,9 @@ controls:
     engine: [terraform]
     default_mode: enforce
     params: {}
+    # Denies every authorizer type that does not authorize the caller: NONE (no
+    # authentication) and AUTHENTICATE_ONLY (SigV4 signature checked, no IAM authorization
+    # decision). Only AWS_IAM and CUSTOM_JWT gateways are allowed.
     # NOTE: bedrock-agentcore:GatewayAuthorizerType is an existing key but its registration
     # under Create/UpdateGateway is not clearly reflected in the public service authorization
     # reference. Validate with IAM Access Analyzer before enforcing org-wide.
