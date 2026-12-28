@@ -33,7 +33,7 @@ _GUARDRAIL_KWARGS = (
     {
         "guardrails": {
             "guardrailIdentifier": os.environ["GUARDRAIL_ID"],
-            "guardrailVersion": os.environ.get("GUARDRAIL_VERSION", "DRAFT"),
+            "guardrailVersion": os.environ["GUARDRAIL_VERSION"],
         }
     }
     if os.environ.get("GUARDRAIL_ID")

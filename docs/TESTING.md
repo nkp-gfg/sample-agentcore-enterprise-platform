@@ -505,8 +505,10 @@ aws logs filter-log-events \
    `mcp.gatewayRequest` / `mcp.gatewayResponse`. The output contract
    (`interceptorOutputVersion` + `transformedGateway*`) is per AWS docs; confirm the nested
    request/response shape against live Gateway traces for your target type.
-2. **Guardrail version.** The interceptor uses the guardrail `DRAFT` version by default. For
-   production, publish a numbered version and pin `GUARDRAIL_VERSION`.
+2. **Guardrail version.** The gateway and runtime stacks publish an
+   `AWS::Bedrock::GuardrailVersion` and pin `GUARDRAIL_VERSION` to it; the interceptor and agents
+   refuse to run on `DRAFT`. Edits made to the guardrail outside CloudFormation change only `DRAFT`
+   and take no effect; change `control-library/guardrails/` and redeploy to publish a new version.
 3. **Cedar semantics.** The Cedar policies (`control-library/cedar/`) synthesize as text into
    `AWS::BedrockAgentCore::Policy`; CloudFormation does not parse Cedar at synth time. Validate
    allow/deny behaviour on a live gateway in `LOG_ONLY` mode (inspect decision logs) before

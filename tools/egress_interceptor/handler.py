@@ -31,7 +31,9 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 _GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
-_GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
+# Must be a published version number. DRAFT is mutable through UpdateGuardrail,
+# so a missing or DRAFT version blocks every request instead of evaluating it.
+_GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "").strip()
 _OUTPUT_VERSION = "1.0"
 
 _bedrock = boto3.client("bedrock-runtime")
@@ -48,6 +50,8 @@ def _apply_guardrail(text: str, source: str) -> str:
     """
     if not text.strip() or not _GUARDRAIL_ID:
         return text
+    if not _GUARDRAIL_VERSION or _GUARDRAIL_VERSION.upper() == "DRAFT":
+        raise GuardrailBlocked("GUARDRAIL_VERSION is not a published guardrail version")
 
     resp = _bedrock.apply_guardrail(
         guardrailIdentifier=_GUARDRAIL_ID,

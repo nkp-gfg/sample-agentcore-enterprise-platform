@@ -20,6 +20,7 @@ from constructs import Construct
 
 from infra_utils.jwt_authorizer import custom_jwt_authorizer
 from infra_utils.policy_loader import load_control, load_control_text
+from stacks.guardrail_version import publish_guardrail_version
 
 
 class GatewayStack(cdk.Stack):
@@ -110,6 +111,9 @@ class GatewayStack(cdk.Stack):
             ):
                 if cfn_key in guardrail_cfg:
                     guardrail.add_property_override(cfn_key, guardrail_cfg[cfn_key])
+            guardrail_version = publish_guardrail_version(
+                self, "EgressGuardrailVersion", guardrail, guardrail_cfg
+            )
 
             interceptor_role = iam.Role(
                 self,
@@ -140,7 +144,7 @@ class GatewayStack(cdk.Stack):
                 role=interceptor_role,
                 environment={
                     "GUARDRAIL_ID": guardrail.attr_guardrail_id,
-                    "GUARDRAIL_VERSION": guardrail.attr_version,
+                    "GUARDRAIL_VERSION": guardrail_version.attr_version,
                 },
             )
 

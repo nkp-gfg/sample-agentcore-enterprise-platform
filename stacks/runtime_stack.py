@@ -48,6 +48,7 @@ from infra_utils.policy_loader import load_control
 from infra_utils.runtime_network import build_network_config
 from infra_utils.runtime_protocol import needs_jwt_authorizer, resolve_protocol
 from infra_utils.source_hash import component_image_tag, compute_source_hash
+from stacks.guardrail_version import publish_guardrail_version
 
 
 class RuntimeStack(cdk.Stack):
@@ -341,6 +342,7 @@ class RuntimeStack(cdk.Stack):
         # prompt-injection content filtering is equally valid at the inference
         # boundary. A runtime-specific profile can fork the artifact later.
         guardrail = None
+        guardrail_version = None
         if require_guardrails:
             guardrail_cfg = load_control("guardrail.egress-default")
             guardrail = bedrock.CfnGuardrail(
@@ -361,6 +363,12 @@ class RuntimeStack(cdk.Stack):
             ):
                 if cfn_key in guardrail_cfg:
                     guardrail.add_property_override(cfn_key, guardrail_cfg[cfn_key])
+            # The guardrail's own Version attribute is always DRAFT, which
+            # UpdateGuardrail rewrites in place. Agents and the IAM deny pin
+            # this immutable snapshot instead.
+            guardrail_version = publish_guardrail_version(
+                self, "BaselineGuardrailVersion", guardrail, guardrail_cfg
+            )
 
         # ── AgentCore Runtime IAM Role ──
         runtime_role = iam.Role(
@@ -375,6 +383,7 @@ class RuntimeStack(cdk.Stack):
             project_name=project_name,
             allowed_models=allowed_models,
             guardrail=guardrail,
+            guardrail_version=guardrail_version,
         )
         if migration_secret_names:
             # The adapter resolves each declared migration secret into the
@@ -410,9 +419,9 @@ class RuntimeStack(cdk.Stack):
         # Guardrail injection sits BEFORE the extra_env_vars merge so an explicit
         # override wins. Agents attach the guardrail when GUARDRAIL_ID is present
         # (the IAM deny below is what makes skipping it fail, not convention).
-        if guardrail is not None:
+        if guardrail is not None and guardrail_version is not None:
             env_vars["GUARDRAIL_ID"] = guardrail.attr_guardrail_id
-            env_vars["GUARDRAIL_VERSION"] = guardrail.attr_version
+            env_vars["GUARDRAIL_VERSION"] = guardrail_version.attr_version
         # Migration adapter contract (migration/adapter/adapter.py), also
         # before the extra_env_vars merge so an explicit override wins.
         # ADAPTER_CHILD_CMD is baked into the image at build time, not set here.
@@ -625,6 +634,7 @@ class RuntimeStack(cdk.Stack):
         project_name: str,
         allowed_models: list[str] | None = None,
         guardrail: bedrock.CfnGuardrail | None = None,
+        guardrail_version: bedrock.CfnGuardrailVersion | None = None,
     ) -> None:
         """Attach the standard AgentCore Runtime permissions to a role.
 
@@ -792,6 +802,8 @@ class RuntimeStack(cdk.Stack):
             ),
         ]
         if guardrail is not None:
+            if guardrail_version is None:
+                raise ValueError("a guardrail must be enforced by a published version")
             statements += [
                 # Using a guardrail during inference requires ApplyGuardrail on
                 # it — scoped to this stack's own baseline guardrail, nothing else.
@@ -816,6 +828,32 @@ class RuntimeStack(cdk.Stack):
                     ],
                     resources=["*"],
                     conditions={"Null": {"bedrock:GuardrailIdentifier": "true"}},
+                ),
+                # A present identifier must be this stack's published snapshot.
+                # Bedrock sets the key to "<guardrail-arn>:<version>" for a
+                # numbered version and to the bare ARN for DRAFT, so DRAFT, any
+                # other version and any other guardrail are all denied.
+                iam.PolicyStatement(
+                    sid="DenyUnpublishedGuardrail",
+                    effect=iam.Effect.DENY,
+                    actions=[
+                        "bedrock:InvokeModel",
+                        "bedrock:InvokeModelWithResponseStream",
+                        "bedrock:Converse",
+                        "bedrock:ConverseStream",
+                    ],
+                    resources=["*"],
+                    conditions={
+                        "StringNotEquals": {
+                            "bedrock:GuardrailIdentifier": cdk.Fn.join(
+                                ":",
+                                [
+                                    guardrail.attr_guardrail_arn,
+                                    guardrail_version.attr_version,
+                                ],
+                            )
+                        }
+                    },
                 ),
             ]
         for stmt in statements:
