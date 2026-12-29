@@ -51,21 +51,30 @@ CONFIGS=(presets/*.yaml)
 [ -d tests/fixtures/contract ] && CONFIGS+=(tests/fixtures/contract/*.yaml)
 # A federated preset is synthesized from BOTH of its accounts (below), so the
 # AZ context covers every account id a preset names, not just the default.
+# Presets come from pull requests: load_yaml_file refuses aliases and oversized
+# files so a tiny alias bomb cannot exhaust the runner's memory.
 preset_accounts() {
     "$PY" - "$@" <<'PYEOF'
-import sys, yaml
+import sys
+from infra_utils.yaml_guard import UnsafeYAMLError, load_yaml_file
 seen = []
 for f in sys.argv[1:]:
-    dep = (yaml.safe_load(open(f)) or {}).get("deployment") or {}
+    try:
+        doc = load_yaml_file(f)
+    except UnsafeYAMLError as exc:
+        sys.exit(f"FAIL: {exc}")
+    dep = (doc or {}).get("deployment") or {}
     for a in [dep.get("platform_account", ""), *(dep.get("workload_accounts") or [])]:
         if a and a not in seen:
             seen.append(a)
 print(" ".join(seen))
 PYEOF
 }
+# Assigned first: set -e ignores a failing substitution inside a for word list.
+accounts="$(preset_accounts "${CONFIGS[@]}")"
 {
     echo '{'
-    for acct in "$CDK_DEFAULT_ACCOUNT" $(preset_accounts "${CONFIGS[@]}"); do
+    for acct in "$CDK_DEFAULT_ACCOUNT" $accounts; do
         printf '  "availability-zones:account=%s:region=%s": ["%sa","%sb"],\n' \
             "$acct" "$CDK_DEFAULT_REGION" "$CDK_DEFAULT_REGION" "$CDK_DEFAULT_REGION"
     done
@@ -77,8 +86,13 @@ PYEOF
 # preset is checked once per side; every other preset once, from the default.
 sides_of() {
     "$PY" - "$1" <<'PYEOF'
-import sys, yaml
-dep = (yaml.safe_load(open(sys.argv[1])) or {}).get("deployment") or {}
+import sys
+from infra_utils.yaml_guard import UnsafeYAMLError, load_yaml_file
+try:
+    doc = load_yaml_file(sys.argv[1])
+except UnsafeYAMLError as exc:
+    sys.exit(f"FAIL: {exc}")
+dep = (doc or {}).get("deployment") or {}
 if dep.get("strategy") == "federated":
     print(" ".join([dep.get("platform_account", ""), *(dep.get("workload_accounts") or [])]))
 PYEOF
