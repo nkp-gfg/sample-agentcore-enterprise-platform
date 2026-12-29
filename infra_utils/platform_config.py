@@ -26,11 +26,10 @@ import os
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import (
     BaseModel,
     Field,
@@ -39,6 +38,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+from infra_utils.yaml_guard import load_yaml_file
 
 # Where the Web Search built-in gateway connector exists (launch regions).
 WEB_SEARCH_REGIONS = {"us-east-1", "eu-west-1", "ap-northeast-1"}
@@ -702,7 +703,7 @@ class MigrationGate(BaseModel):
             raise ValueError(
                 "approved_at must include a UTC offset, for example +00:00"
             )
-        if self.approved_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        if self.approved_at > datetime.now(UTC) + timedelta(minutes=5):
             raise ValueError("approved_at cannot be in the future")
         assert self.expires_at is not None
         if self.expires_at.tzinfo is None:
@@ -732,9 +733,7 @@ class MigrationGate(BaseModel):
     @property
     def blockers(self) -> list[str]:
         blockers = self._missing_fields()
-        if self.expires_at is not None and self.expires_at <= datetime.now(
-            timezone.utc
-        ):
+        if self.expires_at is not None and self.expires_at <= datetime.now(UTC):
             blockers.append("approval expired")
         return blockers
 
@@ -1382,7 +1381,7 @@ def discover_use_cases(root: Path = USE_CASES_DIR) -> dict[str, UseCaseManifest]
         # manifest holds {{tokens}} and is not a use case.
         if mf.parent.name.startswith("_"):
             continue
-        manifest = UseCaseManifest.model_validate(yaml.safe_load(mf.read_text()))
+        manifest = UseCaseManifest.model_validate(load_yaml_file(mf))
         if manifest.name != mf.parent.name:
             raise ValueError(
                 f"{mf}: manifest name {manifest.name!r} must match its "
@@ -1719,7 +1718,7 @@ class PlatformConfig(BaseModel):
 def load_platform_config(path: str | Path) -> PlatformConfig:
     """Parse and validate a platform.yaml. Raises pydantic.ValidationError
     with EVERY problem in the file, not just the first."""
-    raw = yaml.safe_load(Path(path).read_text()) or {}
+    raw = load_yaml_file(path) or {}
     return PlatformConfig.model_validate(raw)
 
 
