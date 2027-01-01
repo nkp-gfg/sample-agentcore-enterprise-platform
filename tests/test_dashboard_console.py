@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from io import BytesIO
@@ -474,6 +478,191 @@ def test_helper_system_exit_becomes_stable_browser_error(
     )
     assert status == 502
     assert json.loads(body)["error"].startswith("Agent invocation could not")
+
+
+HANDLER_RELEASE_LIMIT_SECONDS = server.REQUEST_READ_TIMEOUT_SECONDS + 2
+
+
+def _free_loopback_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _read_health(port: int, timeout: float = 2) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", "/api/health")
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def _wait_until_healthy(port: int) -> None:
+    deadline = time.monotonic() + 5
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            status, _ = _read_health(port, timeout=0.5)
+        except OSError as exc:
+            last_error = exc
+        else:
+            if status == 200:
+                return
+            last_error = status
+        time.sleep(0.05)
+    raise AssertionError(f"console did not serve /api/health: {last_error}")
+
+
+@pytest.fixture
+def running_console(monkeypatch):
+    """Start the console through ``main`` on an ephemeral loopback port."""
+    servers = []
+    original_init = server.EbaConsoleServer.__init__
+
+    def capture(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        servers.append(self)
+
+    port = _free_loopback_port()
+    monkeypatch.setattr(server.EbaConsoleServer, "__init__", capture)
+    monkeypatch.setattr(sys, "argv", ["server.py", "--port", str(port)])
+    thread = threading.Thread(target=server.main, name="console-main", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not servers and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert servers, f"console did not bind 127.0.0.1:{port}"
+    _wait_until_healthy(port)
+    try:
+        yield port
+    finally:
+        servers[0].shutdown()
+        thread.join(timeout=3)
+
+
+def _more_clients_than_invocation_limits() -> int:
+    return server.REQUESTS_PER_MINUTE + server.MAX_CONCURRENT_INVOCATIONS
+
+
+def _open_idle_clients(port: int, count: int) -> list[socket.socket]:
+    return [
+        socket.create_connection(("127.0.0.1", port), timeout=2) for _ in range(count)
+    ]
+
+
+def _open_bodyless_posts(port: int, count: int, token: str) -> list[socket.socket]:
+    header = (
+        f"POST /api/invoke HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        f"Origin: http://127.0.0.1:{port}\r\n"
+        f"X-EBA-CSRF: {token}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: 32\r\n"
+        f"\r\n"
+    ).encode()
+    clients = []
+    for _ in range(count):
+        client = socket.create_connection(("127.0.0.1", port), timeout=2)
+        client.sendall(header)
+        clients.append(client)
+    return clients
+
+
+def _assert_handlers_released(port: int, baseline_threads: int) -> None:
+    status, _ = _read_health(port)
+    assert status == 200
+    deadline = time.monotonic() + HANDLER_RELEASE_LIMIT_SECONDS
+    while time.monotonic() < deadline:
+        if threading.active_count() <= baseline_threads + 2:
+            break
+        time.sleep(0.05)
+    running = [thread.name for thread in threading.enumerate()]
+    assert threading.active_count() <= baseline_threads + 2, running
+    status, _ = _read_health(port)
+    assert status == 200
+
+
+def _closed_by_console(client: socket.socket, within: float) -> bool:
+    client.settimeout(within)
+    try:
+        while client.recv(4096):
+            pass
+    except TimeoutError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def test_idle_connections_do_not_hold_console_handlers(running_console):
+    port = running_console
+    baseline_threads = threading.active_count()
+    clients = _open_idle_clients(port, _more_clients_than_invocation_limits())
+    try:
+        _assert_handlers_released(port, baseline_threads)
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_posts_without_body_do_not_hold_console_handlers(running_console):
+    port = running_console
+    _, body = _read_health(port)
+    token = json.loads(body)["csrfToken"]
+    baseline_threads = threading.active_count()
+    clients = _open_bodyless_posts(port, _more_clients_than_invocation_limits(), token)
+    try:
+        _assert_handlers_released(port, baseline_threads)
+        for client in clients:
+            assert _closed_by_console(client, within=1)
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_request_read_deadline_covers_slowly_sent_headers(running_console):
+    port = running_console
+    client = socket.create_connection(("127.0.0.1", port), timeout=2)
+    started = time.monotonic()
+    closed = False
+    try:
+        for byte in b"GET /api/health HTTP/1.1\r\nX-Padding: " + b"a" * 64:
+            try:
+                client.sendall(bytes([byte]))
+            except OSError:
+                closed = True
+                break
+            if time.monotonic() - started > HANDLER_RELEASE_LIMIT_SECONDS:
+                break
+            time.sleep(0.25)
+        closed = closed or _closed_by_console(client, within=0.5)
+    finally:
+        client.close()
+    assert closed
+    assert time.monotonic() - started <= HANDLER_RELEASE_LIMIT_SECONDS + 1
+
+
+@pytest.fixture
+def two_connection_limit(monkeypatch):
+    monkeypatch.setattr(server, "MAX_OPEN_CONNECTIONS", 2)
+
+
+def test_full_console_makes_room_for_a_new_request(
+    two_connection_limit, running_console
+):
+    port = running_console
+    baseline_threads = threading.active_count()
+    clients = _open_idle_clients(port, 6)
+    try:
+        time.sleep(0.2)
+        assert threading.active_count() <= baseline_threads + 2
+        status, _ = _read_health(port)
+        assert status == 200
+    finally:
+        for client in clients:
+            client.close()
 
 
 def test_ui_preserves_the_demo_style_without_unsafe_response_rendering():

@@ -12,11 +12,13 @@ from __future__ import annotations
 import argparse
 import ast
 import hmac
+import io
 import json
 import logging
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -51,6 +53,10 @@ MAX_TRACE_EVENTS = 40
 MAX_STATUS_AGE_SECONDS = 90
 REQUESTS_PER_MINUTE = 20
 MAX_CONCURRENT_INVOCATIONS = 2
+# Connection limits apply before a request is read, so an idle or partial
+# client cannot hold a handler thread past the deadline or exceed the cap.
+REQUEST_READ_TIMEOUT_SECONDS = 3
+MAX_OPEN_CONNECTIONS = 32
 
 COMPONENTS = {
     "orchestrator": "runtime-orchestrator",
@@ -460,13 +466,50 @@ def _is_same_origin(
     )
 
 
+class _DeadlineReader(io.RawIOBase):
+    """Socket reader that stops once the current request's deadline passes.
+
+    A per-recv timeout alone would let a client that drips one byte at a time
+    keep its handler indefinitely, so every recv is bounded by the time left.
+    """
+
+    def __init__(self, connection: socket.socket, timeout: float):
+        self._connection = connection
+        self._timeout = timeout
+        self.deadline = time.monotonic() + timeout
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request was not received in time")
+        self._connection.settimeout(min(remaining, self._timeout))
+        try:
+            return self._connection.recv_into(buffer)
+        finally:
+            self._connection.settimeout(self._timeout)
+
+
 class EbaConsoleHandler(SimpleHTTPRequestHandler):
     """Static dashboard plus a same-origin invoke endpoint."""
 
     server_version = "AgentCoreEbaConsole/1"
+    timeout = REQUEST_READ_TIMEOUT_SECONDS
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def setup(self) -> None:
+        super().setup()
+        self.rfile.close()
+        self._reader = _DeadlineReader(self.connection, self.timeout)
+        self.rfile = io.BufferedReader(self._reader)
+
+    def handle_one_request(self) -> None:
+        self._reader.deadline = time.monotonic() + self.timeout
+        super().handle_one_request()
 
     def end_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -489,6 +532,15 @@ class EbaConsoleHandler(SimpleHTTPRequestHandler):
             self.server.server_port,
         ):
             raise RequestRejected(HTTPStatus.FORBIDDEN, "Loopback host required.")
+
+    def _request_received(self) -> None:
+        mark = getattr(self.server, "request_received", None)
+        if mark is not None:
+            mark(self.request)
+
+    def send_response(self, code, message=None) -> None:
+        self._request_received()
+        super().send_response(code, message)
 
     def _send_json(self, status: HTTPStatus, value: dict) -> None:
         body = json.dumps(value, ensure_ascii=False).encode("utf-8")
@@ -555,7 +607,16 @@ class EbaConsoleHandler(SimpleHTTPRequestHandler):
                     f"Request body must be between 1 and {MAX_BODY_BYTES} bytes.",
                 )
             try:
-                payload = json.loads(self.rfile.read(length))
+                body = self.rfile.read(length)
+            except TimeoutError as exc:
+                self.close_connection = True
+                raise RequestRejected(
+                    HTTPStatus.REQUEST_TIMEOUT,
+                    "Request body was not received in time.",
+                ) from exc
+            self._request_received()
+            try:
+                payload = json.loads(body)
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise RequestRejected(
                     HTTPStatus.BAD_REQUEST,
@@ -632,6 +693,59 @@ class EbaConsoleHandler(SimpleHTTPRequestHandler):
         logger.info("%s - %s", self.client_address[0], fmt % args)
 
 
+class EbaConsoleServer(ThreadingHTTPServer):
+    """Threaded loopback server with a fixed cap on open connections.
+
+    When every slot is taken, the oldest connection that has not finished
+    sending its request is closed to make room, so clients that connect and
+    stall cannot crowd out an operator whose browser sends promptly.
+    """
+
+    def __init__(self, *args, **kwargs):
+        self._connection_slots = threading.BoundedSemaphore(MAX_OPEN_CONNECTIONS)
+        self._pending_lock = threading.Lock()
+        self._pending: dict[socket.socket, None] = {}
+        super().__init__(*args, **kwargs)
+
+    def request_received(self, request: socket.socket) -> None:
+        with self._pending_lock:
+            self._pending.pop(request, None)
+
+    def _evict_oldest_pending(self) -> None:
+        with self._pending_lock:
+            oldest = next(iter(self._pending), None)
+            if oldest is None:
+                return
+            del self._pending[oldest]
+        try:
+            oldest.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def process_request(self, request, client_address) -> None:
+        if not self._connection_slots.acquire(blocking=False):
+            self._evict_oldest_pending()
+            if not self._connection_slots.acquire(timeout=1):
+                logger.warning("connection limit reached; closing new connection")
+                self.shutdown_request(request)
+                return
+        with self._pending_lock:
+            self._pending[request] = None
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.request_received(request)
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_received(request)
+            self._connection_slots.release()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the local AgentCore EBA Console")
     parser.add_argument("--port", type=int, default=8888)
@@ -639,7 +753,7 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), EbaConsoleHandler)
+    server = EbaConsoleServer(("127.0.0.1", args.port), EbaConsoleHandler)
     print(f"EBA Console: http://127.0.0.1:{args.port}")
     print("Local operator access only. Press Ctrl+C to stop.")
     try:
